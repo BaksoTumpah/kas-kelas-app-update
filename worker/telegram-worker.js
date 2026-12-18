@@ -1066,7 +1066,7 @@ async function applyChange(env, roomId, token, c, td) {
     const mk = d.date.slice(0, 7), path = k === 'income' ? 'manualIncome' : 'expenses';
     await fsUpdate(env, roomId, token, 'kas/' + roomId, cur => {
       const list = ((((cur.state || {})[path]) || {})[mk] || []).slice();
-      const ent = k === 'income' ? {date: d.date, name: d.name, amount: d.amount} : {date: d.date, desc: d.desc, amount: d.amount}; if (k === 'expense' && typeof d.cat === 'string' && d.cat.trim()) ent.cat = d.cat.trim().slice(0, 20); if (proofOk(d.proof)) ent.proof = d.proof; if (c.by) ent.by = String(c.by).slice(0, 60);
+      const ent = k === 'income' ? {date: d.date, name: d.name, amount: d.amount, lid: c.id} : {date: d.date, desc: d.desc, amount: d.amount, lid: c.id}; if (k === 'expense' && typeof d.cat === 'string' && d.cat.trim()) ent.cat = d.cat.trim().slice(0, 20); if (proofOk(d.proof)) ent.proof = d.proof; if (c.by) ent.by = String(c.by).slice(0, 60);
       list.push(ent);
       return {sets: [[['state', path, mk], list], [['state', 'updatedAt'], Date.now()]], result: null};
     });
@@ -1102,6 +1102,13 @@ async function setChangeStatus(env, roomId, token, c, status, extra) {   // klai
   const w = await fetch(FS + 'kas/' + roomId + '/changes/' + c.id + '?' + q, {method: 'PATCH', headers: {Authorization: 'Bearer ' + A.idToken, 'Content-Type': 'application/json'}, body: JSON.stringify({fields: f})});
   return w.ok;
 }
+async function auditWrite(env, roomId, token, c, result) {   // detail riwayat (nama, NISN lengkap) -> kas/<room>/audit/<id>, hanya terbaca Editor; tidak pernah dihapus
+  try {
+    const ac = c.actor || {}, ab = parseInt(ac.absen), ro = await getDoc(env, 'roster/' + roomId), pi = ro && Array.isArray(ro.pii) && ab >= 1 ? ro.pii[ab - 1] : null;
+    const A = await wAuth(env, roomId, token), f = {ts: enc(c.createdAt || Date.now()), platform: enc('web'), actor: enc(String(ac.name || c.by || 'Website').slice(0, 60)), absen: enc(String(ac.absen || '')), nisn: enc(String((pi && pi.nisn) || '')), role: enc(String(ac.role || 'Admin').slice(0, 20)), kind: enc(String(c.kind || '')), summary: enc(String(c.summary || '').slice(0, 300)), data: enc(JSON.stringify(c.data || {}).slice(0, 800)), appliedVia: enc('Telegram'), result: enc(result)};
+    await fetch(FS + 'kas/' + roomId + '/audit/' + c.id, {method: 'PATCH', headers: {Authorization: 'Bearer ' + A.idToken, 'Content-Type': 'application/json'}, body: JSON.stringify({fields: f})});
+  } catch (e) {}
+}
 async function webChangeReply(env, roomId, link, st, td, yes, args) {
   const L = await pendingChanges(env, roomId, link.token);
   if (!L.length) return null;   // tidak ada perubahan website: biarkan perintah lama (/ya /batal) bekerja
@@ -1113,11 +1120,11 @@ async function webChangeReply(env, roomId, link, st, td, yes, args) {
   const out = [];
   for (const c of pick) {
     const nm = String(c.summary || c.kind).slice(0, 120);
-    if (!yes) { out.push((await setChangeStatus(env, roomId, link.token, c, 'rejected', {via: 'Telegram'})) ? 'Ditolak: ' + nm : 'Sudah diproses: ' + nm); continue; }
+    if (!yes) { const okR = await setChangeStatus(env, roomId, link.token, c, 'rejected', {via: 'Telegram'}); if (okR) await auditWrite(env, roomId, link.token, c, 'Ditolak'); out.push(okR ? 'Ditolak: ' + nm : 'Sudah diproses: ' + nm); continue; }
     const bad = chgBadText(c, st);
     if (bad) { await setChangeStatus(env, roomId, link.token, c, 'rejected', {note: bad, via: 'Telegram'}); out.push('Ditolak otomatis (' + bad + '): ' + nm); continue; }
     if (!(await setChangeStatus(env, roomId, link.token, c, 'applied', {via: 'Telegram'}))) { out.push('Sudah diproses di tempat lain: ' + nm); continue; }
-    try { await applyChange(env, roomId, link.token, c, td); out.push('Dikonfirmasi: ' + nm); }
+    try { await applyChange(env, roomId, link.token, c, td); await auditWrite(env, roomId, link.token, c, 'Diterapkan'); out.push('Dikonfirmasi: ' + nm); }
     catch (e) { await setChangeStatus(env, roomId, link.token, Object.assign({}, c, {ut: null}), 'pending', {via: 'Telegram'}).catch(() => {}); out.push('Gagal menerapkan (' + e.message + '): ' + nm); }
   }
   const left = L.length - pick.length;

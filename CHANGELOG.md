@@ -3,6 +3,9 @@
 Satu bagian per versi, judul `## X.Y.Z`. Isi bagian ini otomatis dipakai sebagai catatan GitHub Release
 dan dikirim ke situs ApkSwift saat APK dibangun. Tulis singkat saja.
 
+## 5.5
+Fitur baru: tab Total (tunggakan semua siswa dengan rincian dan bayar), kas kegiatan jadi satu dompet (tombol Bayar), perubahan website otomatis masuk, riwayat perubahan permanen dengan nama, NISN, edit, dan tolak, popup perubahan website saat aplikasi dibuka.
+
 ## 5.4
 Fitur baru: halaman Kata Terlarang (bukan popup) dengan daftar berkelompok dan pencarian, kata bawaan bisa dinonaktifkan/dipulihkan, daftar kata bawaan diperluas.
 
