@@ -220,6 +220,21 @@ const HOBI = ['Membaca','Menggambar','Menulis','Olahraga','Sepak bola','Basket',
 const PERAN = ['Ketua Kelas','Wakil Ketua','Sekretaris','Wakil Sekretaris','Bendahara','Wakil Bendahara','Seksi Kebersihan','Seksi Keamanan','Seksi Humas','Seksi Olahraga','Seksi Agama'];
 const cleanNick = v => String(v == null ? '' : v).normalize('NFC').replace(/[^\p{L}\p{N} .,'\u2019()-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 20);
 const cleanBio = v => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150);
+// Identitas pemakai aplikasi: pemegang token (peran apa pun) memasukkan NISN-nya; server mencocokkan dengan roster kelas dan mengembalikan nama/absen
+// supaya tercatat di riwayat. NISN lain tidak pernah dikirim balik.
+async function idnHandle(env, g, ip) {
+  const t = String(g.t || '').trim().toUpperCase(), nisn = String(g.nisn || '').replace(/\D/g, '');
+  if (!/^[A-Z0-9_-]{4,40}$/.test(t)) return {ok: false, error: 'Token tidak valid.'};
+  if (nisn.length < 5 || nisn.length > 20) return {ok: false, error: 'NISN tidak valid.'};
+  if (overLimit('idni:' + ip, 40) || overLimit('idnt:' + t, 25)) return {ok: false, error: 'Terlalu banyak percobaan. Coba lagi beberapa menit lagi.'};
+  const tk = await getDoc(env, 'tokens/' + encodeURIComponent(t));
+  if (!tk || !tk.roomId || !['editor', 'viewer', 'staff'].includes(tk.role)) return {ok: false, error: 'Token tidak valid.'};
+  const room = String(tk.roomId), ro = await getDoc(env, 'roster/' + room), pii = ro && Array.isArray(ro.pii) ? ro.pii : [];
+  const i = pii.findIndex(x => x && String(x.nisn || '').replace(/\D/g, '') === nisn);
+  if (i < 0) return {ok: false, error: 'NISN tidak ditemukan di kelas ini. Periksa lagi atau minta admin memeriksa data siswa.'};
+  const {state: st} = await load(env, room), s0 = (st.students || [])[i] || {};
+  return {ok: true, absen: i + 1, name: String(s0.short || s0.long || ('Absen ' + (i + 1))).slice(0, 40), long: String(s0.long || '').slice(0, 80), role: tk.role === 'editor' ? 'admin' : (tk.role === 'staff' ? 'staff' : 'anggota')};
+}
 async function pfHandle(env, g, ip) {
   const t = String(g.t || '').trim().toUpperCase();
   if (!/^[A-Z0-9_-]{4,40}$/.test(t)) return {ok: false, code: 'notoken', error: 'Token tidak valid.'};
@@ -997,6 +1012,7 @@ const catsOf = st => Array.isArray(st.expCats) ? st.expCats : EXP_CATS;
 function chgBadText(c, st) {   // '' bila masuk akal (sama dengan chgValidate di aplikasi)
   const d = c.data || {}, dt = /^\d{4}-\d{2}-\d{2}$/, am = n => typeof n === 'number' && isFinite(n) && Math.floor(n) === n && n >= 0 && n <= 1000000000;
   const K = ['income', 'expense', 'arrClear', 'arrAmount', 'arrAdd', 'arrManualAdd', 'arrManualDel', 'arrDrop', 'recount'];
+  if (c.kind === 'void') return 'penolakan data hanya bisa diterapkan lewat aplikasi';
   if (!K.includes(c.kind)) return 'jenis perubahan tidak dikenal';
   if (d.date && dt.test(String(d.date)) && ['income', 'expense', 'arrClear', 'arrAdd'].includes(c.kind) && isClosedMk(st, d.date.slice(0, 7))) return 'bulan ' + monthName(d.date.slice(0, 7)) + ' sudah ditutup buku';
   if (c.kind === 'expense' && d.cat != null && (typeof d.cat !== 'string' || d.cat.length > 20)) return 'kategori tidak valid';
@@ -2283,6 +2299,10 @@ export default {
     }
     if (b && relayOk(env, b.k) && b.ps && typeof b.ps === 'object') {   // notifikasi HP siswa
       let out; try { out = await psHandle(env, b.ps, rip); } catch (e) { out = {ok: false, code: 'err', error: 'Server bermasalah, coba lagi sebentar.'}; }
+      return new Response(JSON.stringify(out), {headers: {...CORS, 'Content-Type': 'application/json'}});
+    }
+    if (b && relayOk(env, b.k) && b.idn && typeof b.idn === 'object') {   // aplikasi: cocokkan NISN pemakai dengan roster
+      let out; try { out = await idnHandle(env, b.idn, rip); } catch (e) { out = {ok: false, error: 'Server bermasalah, coba lagi sebentar.'}; }
       return new Response(JSON.stringify(out), {headers: {...CORS, 'Content-Type': 'application/json'}});
     }
     if (b && relayOk(env, b.k) && b.wa && typeof b.wa === 'object') {   // pengumuman guru wali

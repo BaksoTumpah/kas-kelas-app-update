@@ -3,6 +3,9 @@
 Satu bagian per versi, judul `## X.Y.Z`. Isi bagian ini otomatis dipakai sebagai catatan GitHub Release
 dan dikirim ke situs ApkSwift saat APK dibangun. Tulis singkat saja.
 
+## 5.6
+Fitur baru: impor tabel bulanan dari Excel (nominal per kotak, kelas, semester), kelompok bulan, popup identitas NISN, log keuangan lengkap dengan Edit dan Tolak. Perbaikan: warna hari ini, libur, dan nominal berbeda di data demo.
+
 ## 5.5
 Fitur baru: tab Total (tunggakan semua siswa dengan rincian dan bayar), kas kegiatan jadi satu dompet (tombol Bayar), perubahan website otomatis masuk, riwayat perubahan permanen dengan nama, NISN, edit, dan tolak, popup perubahan website saat aplikasi dibuka.
 
