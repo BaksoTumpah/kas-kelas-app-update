@@ -118,19 +118,25 @@ async function load(env, roomId) {
 // ===== LOGIN WEBSITE DI SERVER =====
 // Pencocokan NISN/NIS/tanggal lahir TIDAK lagi dilakukan di browser (data identitas tidak pernah dikirim ke siswa).
 // Server memeriksa token, identitas, dan tanggal lahir, membatasi percobaan, lalu hanya mengembalikan identitas siswa itu sendiri.
+const LOGIN_MAX_FAIL = 5, LOGIN_LOCK_SEC = 600;   // 5x gagal -> kunci 10 menit
 async function lgHandle(env, g, ip) {
   const t = String(g.t || '').trim().toUpperCase();
   if (!/^[A-Z0-9_-]{4,40}$/.test(t)) return {ok: false, code: 'notoken'};
   if (overLimit('lgi:' + ip, 40)) return {ok: false, code: 'limit', error: 'Terlalu banyak percobaan. Coba lagi beberapa menit lagi.'};
+  // BATAS GAGAL LOGIN: 5x gagal dari satu alamat IP (token salah / identitas salah) -> dikunci 10 menit. Berlaku sebelum data apa pun dibaca.
+  const pk = 'lgp:' + ip, pn = parseInt(await env.KV.get(pk) || '0', 10) || 0;
+  if (pn >= LOGIN_MAX_FAIL) return {ok: false, code: 'locked', error: 'Terlalu banyak percobaan gagal. Coba lagi ' + (LOGIN_LOCK_SEC / 60) + ' menit lagi.'};
+  const ipFail = async () => { try { await env.KV.put(pk, String(pn + 1), {expirationTtl: LOGIN_LOCK_SEC}); } catch (e) {} };
   const tk = await getDoc(env, 'tokens/' + encodeURIComponent(t));
-  if (!tk || !tk.roomId || !['editor', 'viewer', 'staff'].includes(tk.role)) return {ok: false, code: 'notoken'};
+  if (!tk || !tk.roomId || !['editor', 'viewer', 'staff'].includes(tk.role)) { await ipFail(); return {ok: false, code: 'notoken'}; }
   const mode = g.m === 'nisn' ? 'nisn' : 'absen', id = String(g.id == null ? '' : g.id).trim().slice(0, 30);
   if (!id) return {ok: false, code: 'bad', error: 'Isi identitas dan token dulu.'};
   const fk = 'lgf:' + tk.roomId + ':' + mode + ':' + id.toLowerCase(), rk = 'lgr:' + tk.roomId;
   const [f1, f2] = await Promise.all([env.KV.get(fk), env.KV.get(rk)]);
-  if ((parseInt(f1 || '0', 10) || 0) >= 6 || (parseInt(f2 || '0', 10) || 0) >= 100) return {ok: false, code: 'locked', error: 'Terlalu banyak percobaan gagal. Coba lagi 15 menit lagi.'};
+  if ((parseInt(f1 || '0', 10) || 0) >= LOGIN_MAX_FAIL || (parseInt(f2 || '0', 10) || 0) >= 100) return {ok: false, code: 'locked', error: 'Terlalu banyak percobaan gagal. Coba lagi ' + (LOGIN_LOCK_SEC / 60) + ' menit lagi.'};
   const fail = async (code, error) => {
-    try { await env.KV.put(fk, String((parseInt(f1 || '0', 10) || 0) + 1), {expirationTtl: 900}); await env.KV.put(rk, String((parseInt(f2 || '0', 10) || 0) + 1), {expirationTtl: 900}); } catch (e) {}
+    try { await env.KV.put(fk, String((parseInt(f1 || '0', 10) || 0) + 1), {expirationTtl: LOGIN_LOCK_SEC}); await env.KV.put(rk, String((parseInt(f2 || '0', 10) || 0) + 1), {expirationTtl: LOGIN_LOCK_SEC}); } catch (e) {}
+    await ipFail();
     return {ok: false, code, error};
   };
   const {state: st} = await load(env, tk.roomId), S = Array.isArray(st.students) ? st.students : [];
@@ -324,6 +330,122 @@ async function cdHandle(env, g, ip) {
   const r = await fetch(FS + path, {method: 'DELETE', headers: {Authorization: 'Bearer ' + await idToken(env)}});
   return r.ok || r.status === 404 ? {ok: true} : {ok: false, code: 'fs', error: 'Server menolak (aturan Firestore terbaru belum terpasang).'};
 }
+// ===== PANGKAS KOMENTAR: hanya 20 komentar terbaru yang disimpan (yang terlama dihapus) =====
+const CMT_MAX = 20;
+async function ctHandle(env, g, ip) {
+  const t = String(g.t || '').trim().toUpperCase();
+  if (!/^[A-Z0-9_-]{4,40}$/.test(t)) return {ok: false, code: 'notoken', error: 'Token tidak valid.'};
+  if (overLimit('cti:' + ip, 40)) return {ok: false, code: 'limit', error: 'Terlalu banyak permintaan.'};
+  const tk = await getDoc(env, 'tokens/' + encodeURIComponent(t));
+  if (!tk || !tk.roomId || !['editor', 'viewer', 'staff'].includes(tk.role)) return {ok: false, code: 'notoken', error: 'Token tidak valid.'};
+  const room = String(tk.roomId), A = await idToken(env); let gone = 0;
+  for (let round = 0; round < 3; round++) {
+    const r = await fetch(FS + 'website/' + room + '/comments?pageSize=40&orderBy=' + encodeURIComponent('ts desc') + '&mask.fieldPaths=ts', {headers: {Authorization: 'Bearer ' + A}});
+    if (!r.ok) return {ok: false, code: 'fs', error: 'Server bermasalah.'};
+    const old = ((await r.json()).documents || []).slice(CMT_MAX); if (!old.length) break;
+    for (const d of old) { const x = await fetch('https://firestore.googleapis.com/v1/' + d.name, {method: 'DELETE', headers: {Authorization: 'Bearer ' + A}}); if (x.ok || x.status === 404) gone++; }
+  }
+  return {ok: true, n: gone};
+}
+// ===== FOTO -> GOOGLE DRIVE (akun Drive kelas yang tersambung di aplikasi). Firestore hanya menyimpan id file + alamat thumbnail, TIDAK ada base64. =====
+const thumbUrl = (id, w) => 'https://drive.google.com/thumbnail?id=' + id + '&sz=w' + w;
+const imgParse = (d, maxLen) => { const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+\/=]+)$/.exec(String(d || '')); return m && m[2].length <= maxLen ? {mime: m[1], b64: m[2]} : null; };
+async function photoDir(env, room, sub) {   // folder "Backup Kas Kelas (nama)" / <sub>; id folder disimpan di KV supaya tidak mencari terus
+  const tok = await gToken(env, room); if (!tok) return null;
+  const k = 'pd:' + room + ':' + sub; let id = await env.KV.get(k);
+  if (!id) {
+    const {state: st} = await load(env, room), title = (st && st.appTitle) || 'Kas Kelas', safe = x => x.replace(/[\\/:*?"<>|]/g, ' ').trim();
+    id = await driveFolder(tok, sub, await driveFolder(tok, 'Backup Kas Kelas (' + safe(title) + ')')); await env.KV.put(k, id);
+  }
+  return {tok, id, k};
+}
+async function photoPut(env, room, sub, name, img) {   // -> id file Drive (dibuat "siapa saja dengan link boleh melihat")
+  const d = await photoDir(env, room, sub); if (!d) throw new Error('NODRIVE');
+  const bin = atob(img.b64), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  let f; try { f = await driveUploadFile(d.tok, d.id, name, bytes, img.mime); } catch (e) { try { await env.KV.delete(d.k); } catch (x) {} throw e; }   // folder mungkin dihapus -> dibuat ulang percobaan berikutnya
+  const pr = await fetch('https://www.googleapis.com/drive/v3/files/' + f.id + '/permissions', {method: 'POST', headers: {Authorization: 'Bearer ' + d.tok, 'Content-Type': 'application/json'}, body: JSON.stringify({role: 'reader', type: 'anyone'})});
+  if (!pr.ok) { try { await driveDelete(d.tok, f.id); } catch (x) {} throw new Error('Drive menolak membagikan foto'); }
+  return f.id;
+}
+async function photoRm(env, room, fid) {   // hapus berkas lama dari Drive (upaya terbaik, tidak menggagalkan proses)
+  try { if (!/^[A-Za-z0-9_-]{10,80}$/.test(String(fid || ''))) return; const tok = await gToken(env, room); if (tok) await driveDelete(tok, fid); } catch (e) {}
+}
+const NODRIVE = {ok: false, code: 'nodrive', error: 'Google Drive kelas belum tersambung. Minta admin menyambungkan di aplikasi (Sinkron Akun Google Drive), lalu coba lagi.'};
+// ===== GALERI / SAMPUL ALBUM / PEMINDAHAN FOTO LAMA (base64 Firestore -> Drive) =====
+async function guActor(env, g, tk, room) {   // -> {absen, staff, editor} atau {err}
+  const staff = tk.role === 'editor' || tk.role === 'staff';
+  if (g.adm) { if (!staff) return {err: {ok: false, code: 'perm', error: 'Hanya Admin / Admin Kelas.'}}; return {absen: 'A', staff, editor: tk.role === 'editor'}; }
+  if (g.nip) {
+    if (tk.role !== 'viewer') return {err: {ok: false, code: 'perm', error: 'Tidak diizinkan.'}};
+    const ro = await getDoc(env, 'roster/' + room), got = String(g.nip).replace(/[\s.]/g, ''), w = waliList(ro).find(x => String(x.nip).replace(/\D/g, '') === got);
+    if (!w || got.length < 8) return {err: {ok: false, code: 'nip', error: 'Identitas guru wali tidak cocok. Keluar lalu masuk lagi.'}};
+    return {absen: 'W', staff: false, editor: false};
+  }
+  const a = await ptCheck(env, g.pt, room); if (!a) return {err: {ok: false, code: 'pt', error: 'Sesi sudah kedaluwarsa. Keluar lalu masuk lagi.'}};
+  return {absen: a, staff, editor: tk.role === 'editor'};
+}
+async function guHandle(env, g, ip) {
+  const t = String(g.t || '').trim().toUpperCase();
+  if (!/^[A-Z0-9_-]{4,40}$/.test(t)) return {ok: false, code: 'notoken', error: 'Token tidak valid.'};
+  if (overLimit('gui:' + ip, 80)) return {ok: false, code: 'limit', error: 'Terlalu banyak permintaan. Coba lagi beberapa menit lagi.'};
+  const tk = await getDoc(env, 'tokens/' + encodeURIComponent(t));
+  if (!tk || !tk.roomId || !['editor', 'viewer', 'staff'].includes(tk.role)) return {ok: false, code: 'notoken', error: 'Token tidak valid.'};
+  const room = String(tk.roomId), who = await guActor(env, g, tk, room); if (who.err) return who.err;
+  const A = await idToken(env), base = 'website/' + room + '/';
+  try {
+    if (g.act === 'add') {
+      if (!who.staff) return {ok: false, code: 'perm', error: 'Hanya Admin / Admin Kelas.'};
+      if (overLimit('gua:' + room + ':' + who.absen, 30)) return {ok: false, code: 'limit', error: 'Terlalu sering menambah foto. Coba lagi nanti.'};
+      const img = imgParse(g.photo, 700000); if (!img) return {ok: false, code: 'bad', error: 'Foto tidak valid atau terlalu besar.'};
+      const alb = String(g.albumId || ''); if (!/^[A-Za-z0-9_-]{0,40}$/.test(alb)) return {ok: false, code: 'bad', error: 'Album tidak valid.'};
+      const id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+      let fid; try { fid = await photoPut(env, room, 'Galeri Kelas', id + '.jpg', img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; throw e; }
+      const url = thumbUrl(fid, 400);
+      await fsUpdate(env, room, null, base + 'gallery/' + id, () => ({sets: [[['photo'], url], [['fid'], fid], [['addedAt'], Date.now()], [['albumId'], alb], [['by'], String(who.absen)]], result: 1}));
+      return {ok: true, id, photo: url, fid};
+    }
+    if (g.act === 'del') {
+      if (!who.staff) return {ok: false, code: 'perm', error: 'Hanya Admin / Admin Kelas.'};
+      const id = String(g.id || ''); if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) return {ok: false, code: 'bad', error: 'Foto tidak valid.'};
+      const cur = await getDoc(env, base + 'gallery/' + id); if (cur && cur.fid) await photoRm(env, room, cur.fid);
+      const r = await fetch(FS + base + 'gallery/' + id, {method: 'DELETE', headers: {Authorization: 'Bearer ' + A}});
+      return r.ok || r.status === 404 ? {ok: true} : {ok: false, code: 'fs', error: 'Server menolak menghapus foto.'};
+    }
+    if (g.act === 'cover') {
+      if (!who.editor) return {ok: false, code: 'perm', error: 'Sampul album hanya bisa diatur Admin.'};
+      const img = imgParse(g.photo, 300000); if (!img) return {ok: false, code: 'bad', error: 'Foto sampul tidak valid atau terlalu besar.'};
+      let fid; try { fid = await photoPut(env, room, 'Sampul Album', 'sampul-' + Date.now() + '.jpg', img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; throw e; }
+      return {ok: true, fid, url: thumbUrl(fid, 480)};
+    }
+    if (g.act === 'logo' || g.act === 'logodel') {   // logo kelas (aplikasi, Admin) -> Drive; berkas logo lama dihapus bila id-nya sama dengan yang tercatat di data kelas
+      if (!who.editor) return {ok: false, code: 'perm', error: 'Logo kelas hanya bisa diatur Admin.'};
+      const {state: st0} = await load(env, room), prev = String((st0 && st0.logoFid) || '');
+      if (g.act === 'logodel') { if (prev && prev === String(g.old || '')) await photoRm(env, room, prev); return {ok: true}; }
+      const img = imgParse(g.photo, 250000); if (!img) return {ok: false, code: 'bad', error: 'Logo tidak valid atau terlalu besar.'};
+      let fid; try { fid = await photoPut(env, room, 'Logo Kelas', 'logo-' + Date.now() + (img.mime === 'image/png' ? '.png' : img.mime === 'image/webp' ? '.webp' : '.jpg'), img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; throw e; }
+      if (prev && prev === String(g.old || '') && prev !== fid) await photoRm(env, room, prev);
+      return {ok: true, fid, url: thumbUrl(fid, 192)};
+    }
+    if (g.act === 'mig') {   // pindahkan foto lama (base64) satu halaman kecil per panggilan; klien mengulang sampai next kosong
+      if (!who.editor) return {ok: false, code: 'perm', error: 'Hanya Admin.'};
+      const col = String(g.col || ''); if (!['gallery', 'photos', 'albums'].includes(col)) return {ok: false, code: 'bad', error: 'Koleksi tidak dikenal.'};
+      const nx = String(g.next || '').replace(/[^A-Za-z0-9_\-+\/=]/g, '');
+      const r = await fetch(FS + base + col + '?pageSize=4' + (nx ? '&pageToken=' + encodeURIComponent(nx) : ''), {headers: {Authorization: 'Bearer ' + A}});
+      if (!r.ok) return {ok: false, code: 'fs', error: 'Server bermasalah (' + r.status + ').'};
+      const j = await r.json(); let moved = 0, left = 0;
+      for (const d of (j.documents || [])) {
+        const o = {}; for (const k in (d.fields || {})) o[k] = dec(d.fields[k]); const id = d.name.split('/').pop(), fld = col === 'albums' ? 'cover' : 'photo';
+        if (o.deleted || typeof o[fld] !== 'string' || !o[fld].startsWith('data:')) continue;
+        const img = imgParse(o[fld], 1100000); if (!img) { left++; continue; }
+        let fid; try { fid = await photoPut(env, room, col === 'gallery' ? 'Galeri Kelas' : col === 'photos' ? 'Foto Profil' : 'Sampul Album', col + '-' + id + '.jpg', img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; left++; continue; }
+        const url = thumbUrl(fid, col === 'photos' ? 320 : col === 'albums' ? 480 : 400);
+        await fsUpdate(env, room, null, base + col + '/' + id, () => ({sets: [[[fld], url], [[col === 'albums' ? 'coverFid' : 'fid'], fid]], result: 1})); moved++;
+      }
+      return {ok: true, moved, left, next: j.nextPageToken || ''};
+    }
+  } catch (e) { return {ok: false, code: 'fs', error: /ditolak/.test(String(e && e.message)) ? 'Server menolak (aturan Firestore terbaru belum terpasang).' : 'Server bermasalah, coba lagi sebentar.'}; }
+  return {ok: false, code: 'bad', error: 'Perintah tidak dikenal.'};
+}
 // ===== FOTO PROFIL (ditulis Worker: siswa = bukti sesi sendiri, guru wali = NIP, admin/admin kelas = token + adm) =====
 async function phHandle(env, g, ip) {
   const t = String(g.t || '').trim().toUpperCase();
@@ -348,13 +470,17 @@ async function phHandle(env, g, ip) {
   const path = 'website/' + room + '/photos/' + absen;
   try {
     if (g.act === 'del') {
-      const A = await idToken(env), r = await fetch(FS + path, {method: 'DELETE', headers: {Authorization: 'Bearer ' + A}});
-      return r.ok || r.status === 404 ? {ok: true} : {ok: false, code: 'fs', error: 'Server menolak (aturan Firestore terbaru belum terpasang).'};
+      const A = await idToken(env), prev = await getDoc(env, path), r = await fetch(FS + path, {method: 'DELETE', headers: {Authorization: 'Bearer ' + A}});
+      if (r.ok || r.status === 404) { if (prev && prev.fid) await photoRm(env, room, prev.fid); return {ok: true}; }
+      return {ok: false, code: 'fs', error: 'Server menolak (aturan Firestore terbaru belum terpasang).'};
     }
-    const d = String(g.photo || '');
-    if (d.length > 260000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(d)) return {ok: false, code: 'bad', error: 'Foto tidak valid atau terlalu besar.'};
-    await fsUpdate(env, room, null, path, () => ({sets: [[['photo'], d], [['deleted'], DEL]], result: 1}));
-    return {ok: true};
+    const img = imgParse(g.photo, 260000); if (!img) return {ok: false, code: 'bad', error: 'Foto tidak valid atau terlalu besar.'};
+    const prev = await getDoc(env, path); let fid;
+    try { fid = await photoPut(env, room, 'Foto Profil', 'absen-' + absen + '-' + Date.now() + '.jpg', img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; throw e; }
+    const url = thumbUrl(fid, 320);
+    await fsUpdate(env, room, null, path, () => ({sets: [[['photo'], url], [['fid'], fid], [['deleted'], DEL]], result: 1}));
+    if (prev && prev.fid && prev.fid !== fid) await photoRm(env, room, prev.fid);
+    return {ok: true, photo: url};
   } catch (e) { return {ok: false, code: 'fs', error: /ditolak/.test(String(e && e.message)) ? 'Server menolak (aturan Firestore terbaru belum terpasang).' : 'Server bermasalah, coba lagi sebentar.'}; }
 }
 // ===== AKSI ADMIN PROFIL: peran di kelas, reset bio, hapus foto (token Admin / Admin Kelas) =====
@@ -1335,7 +1461,7 @@ async function applyPending0(env, roomId, link, st, web, td, mk, p) {
   }
   return 'Perubahan tidak dikenali.';
 }
-const HELP = 'Perintah:\n/tagih — teks tunggakan siap salin untuk grup\n/cek <nama/no> — tunggakan satu siswa\n/lunas — siswa yang sudah lunas\n/saldo — total kas\n/hariini — pemasukan & pengeluaran hari ini\n/bulanini — ringkasan bulan ini\n/pengeluaran — pengeluaran bulan ini\n/rekap — rekap semua bulan\n/datasiswa — data siswa lengkap (absen, NISN, nama, tanggal lahir)\n/ulangtahun — ulang tahun 30 hari ke depan (pengingat otomatis H-1)\n/cari <nama/no> — riwayat pembayaran satu siswa\n/batassaldo <jumlah|off> — peringatan saldo menipis\n/undo — batalkan perubahan bot terakhir (24 jam)\n/backup — kirim file backup ke sini + simpan ke Drive\n/tunggakan10 — 10 tunggakan terbesar\n/kembalian — kembalian yang belum diberikan\n/bayar <nama/no> [jumlah tanggal] — centang kas siswa\n/tunggakanlama — daftar tunggakan lama (nama sesuai aplikasi)\n/bayarlama <nama/no> [jumlah tanggal] — terima bayaran tunggakan lama\n/saldoawal [jumlah] — lihat / atur saldo awal kas\n/catat <jumlah> <keterangan> [#kategori] — catat pengeluaran\n/lapor <isi> — laporkan masalah ke developer\n/kategori — pengeluaran bulan ini per kategori\n/pengumuman <isi> — pasang pengumuman di website\n(perintah yang mengubah data minta konfirmasi: /ya untuk menyimpan, /batal untuk membatalkan)\n/perubahan — perubahan dari website yang menunggu\n/yes [nomor|semua] — konfirmasi perubahan website\n/no [nomor|semua] — tolak perubahan website\n/laporan — laporan dari anggota\n/komentar — komentar terbaru\n/online — yang login website hari ini\n/jadwal [besok|hari ini|senin..] — jadwal pelajaran\n/tugas — tugas yang belum selesai (dari aplikasi Tugas)\n/pengumuman — pengumuman aktif\n/pengingat — hidup/matikan pengingat otomatis\n/hidup — nyalakan notifikasi anggota yang login (aplikasi/website)\n/mati — matikan notifikasi anggota yang login\n/logout — putuskan bot dari ruang ini';
+const HELP = 'Bot Kas Kelas\n\nLIHAT DATA\n/saldo — total kas\n/hariini — pemasukan & pengeluaran hari ini\n/bulanini — ringkasan bulan ini\n/rekap — rekap semua bulan\n/pengeluaran — pengeluaran bulan ini\n/kategori — pengeluaran bulan ini per kategori\n/datasiswa — data siswa lengkap (absen, NISN, nama, tanggal lahir)\n/ulangtahun — ulang tahun 30 hari ke depan\n/jadwal [besok|hari ini|senin..] — jadwal pelajaran\n/tugas — tugas yang belum selesai\n/pengumuman — pengumuman aktif\n/komentar — komentar terbaru (20 terakhir)\n/online — yang login website hari ini\n\nTUNGGAKAN\n/tagih — teks tunggakan siap salin untuk grup\n/cek <nama/no> — tunggakan satu siswa\n/cari <nama/no> — riwayat pembayaran satu siswa\n/lunas — siswa yang sudah lunas\n/tunggakan10 — 10 tunggakan terbesar\n/tunggakanlama — daftar tunggakan lama\n/kembalian — kembalian yang belum diberikan\n\nUBAH DATA (minta konfirmasi: /ya simpan, /batal batalkan)\n/bayar <nama/no> [jumlah tanggal] — centang kas siswa\n/bayarlama <nama/no> [jumlah tanggal] — terima bayaran tunggakan lama\n/catat <jumlah> <keterangan> [#kategori] — catat pengeluaran\n/saldoawal [jumlah] — lihat / atur saldo awal kas\n/pengumuman <isi> — pasang pengumuman di website\n/undo — batalkan perubahan bot terakhir (24 jam)\n\nPERUBAHAN DARI WEBSITE\n/perubahan — yang menunggu\n/yes [nomor|semua] — konfirmasi\n/no [nomor|semua] — tolak\n/log [jumlah] — log perubahan terbaru (siapa, kapan, apa)\n/laporan — laporan dari anggota\n\nPENGATURAN & SISTEM\n/server — status server (kuota habis / normal)\n/backup — kirim file backup ke sini + simpan ke Drive\n/batassaldo <jumlah|off> — peringatan saldo menipis\n/pengingat — hidup/matikan pengingat otomatis\n/hidup · /mati — notifikasi anggota yang login\n/lapor <isi> — laporkan masalah ke developer\n/logout — putuskan bot dari ruang ini\n\nBot juga mengabari otomatis saat SERVER KENA BATAS dan saat KEMBALI NORMAL.';
 const HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 async function command(env, cmd, args, roomId, link) {
   if (cmd === '/start' || cmd === '/bantuan' || cmd === '/help') return HELP;
@@ -1349,7 +1475,21 @@ async function command(env, cmd, args, roomId, link) {
     return link.login ? 'Notifikasi login ANGGOTA dihidupkan: kamu akan diberi tahu tiap ada yang masuk ke aplikasi atau website (token user/admin).' : 'Notifikasi login anggota dimatikan. Notifikasi lain (laporan, komentar, backup, dll) tetap masuk. Kirim /hidup untuk menyalakan lagi.';
   }
   if (cmd === '/batal') { await env.KV.delete('pend:' + link.chat); return 'Dibatalkan, tidak ada perubahan yang disimpan.'; }
+  if (cmd === '/server') {   // status server (tanpa membaca data kelas, supaya tetap jawab saat kuota habis)
+    const q = (await kget(env, 'qt:state')) || {}; let f = null; try { const A = await hcFirebase(env); f = A.ok ? await hcFirestore(env, A.tok) : null; } catch (e) {}
+    if (f && f.ok) return 'Server normal. Aplikasi, website, dan bot berjalan.' + (q.on && q.w ? '\nCatatan: batas tulis harian masih tercatat, dianggap pulih sekitar ' + wita(q.reset || Date.now()) + '.' : '');
+    if (f && f.quota) return 'Server KENA BATAS (kuota harian Firebase habis).' + (q.since ? '\nSejak ' + witaD(q.since) + '.' : '') + '\nWebsite hanya bisa melihat; aplikasi admin menyimpan di HP dan mengirim otomatis saat pulih (perkiraan ' + wita(q.reset || quotaResetAt()) + ').';
+    return 'Server bermasalah: ' + (f && f.sym ? f.sym : 'tidak bisa diperiksa sekarang') + '.\nDeveloper sudah dikabari otomatis bila masalahnya berlanjut.';
+  }
   const {state: st, web} = await load(env, roomId), td = today(), mk = td.slice(0, 7), title = st.appTitle || 'Kas Kelas';
+  if (cmd === '/log') {   // log perubahan keuangan terbaru (dari aplikasi, website, bot)
+    const n = Math.min(15, Math.max(1, parseInt(args, 10) || 8));
+    const lr = await fetch(FS + 'kas/' + roomId + '/changes?pageSize=' + n + '&orderBy=' + encodeURIComponent('createdAt desc'), {headers: {Authorization: 'Bearer ' + await idToken(env)}});
+    if (!lr.ok) return 'Log belum bisa dibaca sekarang. Coba lagi sebentar.';
+    const docs = (await lr.json()).documents || []; if (!docs.length) return 'Belum ada catatan perubahan.';
+    const L = docs.map(d => { const f = d.fields || {}, g = k => (f[k] ? dec(f[k]) : ''), stt = g('voidedAt') || g('status') === 'rejected' ? 'ditolak' : (g('status') === 'pending' ? 'menunggu' : 'masuk'), src = g('src') === 'web' ? 'website' : (g('src') === 'bot' ? 'bot' : 'aplikasi'); return '• ' + witaD(+g('createdAt') || 0) + ' · ' + (g('by') || '-') + ' (' + src + ')\n  ' + String(g('summary') || '').slice(0, 140) + ' — ' + stt; });
+    return 'Log perubahan terbaru (' + docs.length + '):\n\n' + L.join('\n') + '\n\nLog lengkap + edit/tolak: menu Riwayat di aplikasi, atau Log Perubahan Admin di website.';
+  }
   if (cmd === '/lapor') {
     const t = String(args || '').replace(/\s+/g, ' ').trim();
     if (t.length < 5) return 'Format: /lapor <isi laporan>\nContoh: /lapor tombol simpan di aplikasi tidak merespons sejak pagi\nLaporan dikirim ke developer (panel kontrol + Telegram).';
@@ -1539,7 +1679,11 @@ async function command(env, cmd, args, roomId, link) {
   }
   if (cmd === '/online') {
     const utc = new Date().toISOString().slice(0, 10), seen = {};
-    (web.loginLogs || []).filter(l => l.date === td || l.date === utc).forEach(l => { seen[l.absen] = l; });
+    (web.loginLogs || []).filter(l => l.date === td || l.date === utc).forEach(l => { seen[l.absen] = l; });   // data lama
+    for (const d of new Set([td, utc])) {   // catatan baru: website/{room}/stats/d<tanggal>
+      const o = await getDoc(env, 'website/' + roomId + '/stats/d' + d).catch(() => null);
+      if (o && o.logs) Object.keys(o.logs).forEach(a => { seen[a] = {absen: a, name: o.logs[a].name || ('Absen ' + a), time: o.logs[a].time || ''}; });
+    }
     const v = Object.values(seen);
     return v.length ? 'Login website hari ini (' + v.length + '):\n' + v.map(l => '• ' + l.name + ' — ' + l.time).join('\n') : 'Belum ada yang login website hari ini.';
   }
@@ -1659,7 +1803,7 @@ async function devRequests(tok) {   // permintaan token yang belum selesai, terb
   out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)); return out;
 }
 const waLink = w => { let d = String(w || '').replace(/\D/g, ''); if (!d) return ''; if (d[0] === '0') d = '62' + d.slice(1); return 'https://wa.me/' + d; };
-const DEV_HELP = 'Bot Developer Kas Kelas\n\nREQUEST TOKEN\n/request — daftar request token\n/selesai <no> — tandai selesai\n\nSERVER\n/server — cek kesehatan semua server sekarang (peringatan otomatis juga dikirim ke sini)\n\nLAPORAN ADMIN\n/laporan — laporan masalah dari admin\n/selesailapor <no> — tandai selesai\n\nKELAS\n/kelas — daftar kelas + status\n/cari <kata> — cari kelas\n/info <kelas> — saldo, tunggakan, backup, bot\n/kirim <kelas> <pesan> atau /kirim <nama kelas> | <pesan> — pesan ke admin kelas\n/backup <kelas> — backup sekarang ke Drive\n/cekbackup <kelas> — diagnosis backup otomatis + jalankan sekarang\n/datasiswa <kelas> — data siswa lengkap kelas itu (contoh: /datasiswa XI.A2)\n/jadwal — jadwal backup otomatis semua kelas\n\nSISTEM\n/status — ringkasan sistem\n/storage [kelas] — ukuran data (batas 1 MB per kelas)\n/ping — cek kesehatan server\n/log [n] — peristiwa terbaru\n/perbaikan [on|off] — mode perbaikan\n/versi [x.y] — versi APK terbaru\n\nNOTIFIKASI\n/hidup · /mati — notifikasi anggota LOGIN saja (yang lain tetap masuk)\n/notif — status notifikasi\n/uji — tes jalur notifikasi\n\n/logout — putuskan chat ini\n<kelas> = nomor dari /kelas atau sebagian nama.';
+const DEV_HELP = 'Bot Developer Kas Kelas\n\nREQUEST TOKEN\n/request — daftar request token\n/selesai <no> — tandai selesai\n\nSERVER\n/server — cek kesehatan semua server sekarang. Peringatan otomatis dikirim ke sini, termasuk SERVER KENA BATAS (kuota habis) dan SERVER KEMBALI NORMAL (juga dikirim ke admin kelas)\n\nLAPORAN ADMIN\n/laporan — laporan masalah dari admin\n/selesailapor <no> — tandai selesai\n\nKELAS\n/kelas — daftar kelas + status\n/cari <kata> — cari kelas\n/info <kelas> — saldo, tunggakan, backup, bot\n/kirim <kelas> <pesan> atau /kirim <nama kelas> | <pesan> — pesan ke admin kelas\n/backup <kelas> — backup sekarang ke Drive\n/cekbackup <kelas> — diagnosis backup otomatis + jalankan sekarang\n/datasiswa <kelas> — data siswa lengkap kelas itu (contoh: /datasiswa XI.A2)\n/jadwal — jadwal backup otomatis semua kelas\n\nSISTEM\n/status — ringkasan sistem\n/storage [kelas] — ukuran data (batas 1 MB per kelas)\n/ping — ringkasan cepat (Firestore, jumlah kelas, antrean)\n/log [n] — peristiwa terbaru\n/perbaikan [on|off] — mode perbaikan\n/versi [x.y] — versi APK terbaru\n\nNOTIFIKASI\n/hidup · /mati — notifikasi anggota LOGIN saja (yang lain tetap masuk)\n/notif — status notifikasi\n/uji — tes jalur notifikasi\n\n/logout — putuskan chat ini\n<kelas> = nomor dari /kelas atau sebagian nama.';
 
 // ---- daftar kelas untuk perintah developer ----
 async function devRooms(tok) {   // [{id, title, updated}] urut nama; hanya field kecil yang dibaca
@@ -1910,7 +2054,7 @@ async function hcFirestore(env, tok) {
   else if (r.status === 403 || /permission_denied/i.test(t)) { hyp = ['firestore.rules yang terpublish menolak baca (aturan terbaru belum dipublish atau salah).', 'App Check diset Enforce untuk Firestore padahal bot/APK tidak mengirim token.', 'API Firestore dimatikan atau dibatasi pada kunci API.']; check = ['Firebase Console > Firestore > Rules: cek waktu publish terakhir', 'Firebase Console > App Check > Firestore: harus Monitor, bukan Enforce']; }
   else if (r.status >= 500) { hyp = ['Gangguan layanan Firestore di sisi Google.']; check = ['status.firebase.google.com']; }
   else { hyp = ['Penyebab belum dikenali; cek konfigurasi project Firebase.']; check = ['Firebase Console > Firestore']; }
-  return hcBad('Firestore: HTTP ' + r.status + ' ' + t, imp, hyp, check);
+  const out = hcBad('Firestore: HTTP ' + r.status + ' ' + t, imp, hyp, check); if (r.status === 429 || /resource_exhausted|quota/i.test(t)) out.quota = true; return out;
 }
 async function hcGoogle(env) {
   if (!env.G_CLIENT_ID || !env.G_CLIENT_SECRET || !env.G_REFRESH_TOKEN) return null;
@@ -1967,6 +2111,53 @@ async function hcProbeAll(env) {
   const [fs, go, tgm, kv, web] = await Promise.all([A.ok ? safe(hcFirestore(env, A.tok), 'Firestore') : Promise.resolve(null), safe(hcGoogle(env), 'Google'), safe(hcTelegram(env), 'Telegram'), safe(hcKv(env), 'KV'), safe(hcSite(), 'Website')]);
   return {'Firebase Auth': A, 'Firestore': fs, 'Google (Drive & login)': go, 'Bot Telegram': tgm, 'Cloudflare KV': kv, 'Website (Firebase Hosting)': web};
 }
+// ===== SERVER KENA BATAS (kuota harian Firestore) / KEMBALI NORMAL =====
+// Dikabari lewat bot developer + semua chat admin kelas. Sumber laporan: pemeriksaan kesehatan (cron), aplikasi admin, dan website.
+// Status disimpan di KV `qt:state` (bukan Firestore, supaya tetap jalan saat Firestore penuh). Kuota harian reset tengah malam waktu Pasifik.
+const witaD = ms => new Date(ms + 8 * 3600e3).toISOString().slice(0, 10).split('-').reverse().join('-') + ' ' + wita(ms);
+function quotaResetAt() {
+  try {
+    const f = new Intl.DateTimeFormat('en-US', {timeZone: 'America/Los_Angeles', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit'}), p = {};
+    f.formatToParts(new Date()).forEach(x => { p[x.type] = parseInt(x.value, 10); });
+    return Date.now() + (86400 - ((p.hour % 24) * 3600 + p.minute * 60 + p.second)) * 1000 + 60000;
+  } catch (e) { return Date.now() + 3600e3; }
+}
+async function quotaSend(env, text) {
+  try { await devNotify(env, text); } catch (e) {}
+  try {
+    for (const k of (await env.KV.list({prefix: 'room:'})).keys) {
+      for (const c of await roomChats(env, k.name.slice(5))) {
+        const l = await kget(env, 'chat:' + c); if (l && l.notif === false) continue;
+        try { await say(env, c, text); } catch (e) {}
+      }
+    }
+  } catch (e) {}
+}
+async function quotaAnnounce(env, kind, o) {
+  o = o || {}; const now = Date.now(), st = (await kget(env, 'qt:state')) || {};
+  if (kind === 'hit') {
+    if (st.on) { if (o.w && !st.w) { st.w = 1; await kput(env, 'qt:state', st, 2 * 86400); } return {ok: true, dup: true}; }
+    if (st.off && now - st.off < 20 * 60e3) return {ok: true, dup: true};   // baru saja pulih: cegah pesan bolak-balik
+    const reset = quotaResetAt();
+    await kput(env, 'qt:state', {on: 1, since: now, w: o.w ? 1 : 0, reset}, 2 * 86400);
+    await quotaSend(env, 'SERVER KENA BATAS\nKuota harian Firebase (Spark) habis, terdeteksi ' + witaD(now) + '.\n\nYang terjadi:\n• Website dikunci, hanya bisa melihat.\n• Aplikasi admin tetap bisa dipakai. Perubahan tersimpan di HP dan terkirim otomatis begitu server pulih.\n• Perubahan dari website dan bot tertunda sampai server pulih.\n\nPerkiraan pulih: sekitar ' + wita(reset) + ' (kuota reset tengah malam waktu Pasifik). Kamu akan dikabari lagi saat server kembali normal.');
+    return {ok: true};
+  }
+  if (!st.on) return {ok: true, dup: true};
+  if (st.w && now < (st.reset || 0)) return {ok: true, wait: true};   // batas TULIS: baru dianggap pulih setelah waktu reset
+  if (o.verify) {   // laporan pulih dari klien: buktikan dulu dari sisi Worker
+    const A = await hcFirebase(env); if (!A.ok) return {ok: true, wait: true};
+    const f = await hcFirestore(env, A.tok); if (!f.ok) return {ok: true, wait: true};
+  }
+  await kput(env, 'qt:state', {on: 0, off: now}, 86400);
+  const mins = Math.max(1, Math.round((now - (st.since || now)) / 60000));
+  await quotaSend(env, 'SERVER KEMBALI NORMAL\nKuota Firebase tersedia lagi (' + witaD(now) + '). Habis sejak ' + witaD(st.since || now) + ', sekitar ' + (mins >= 120 ? Math.round(mins / 60) + ' jam' : mins + ' menit') + '.\n\nWebsite bisa menyimpan lagi. Aplikasi admin mengirim perubahan yang tertunda secara otomatis.');
+  return {ok: true};
+}
+async function quotaSync(env, r) {
+  if (r && !r.ok && r.quota) return quotaAnnounce(env, 'hit', {});
+  if (r && r.ok) return quotaAnnounce(env, 'ok', {});
+}
 function hcMsg(name, r, cur, again) {
   return (again ? 'MASIH BERMASALAH: ' : 'PERINGATAN SERVER: ') + name + '\nSejak: ' + wita(cur.since) + ' (terdeteksi ' + cur.fails + 'x)\nGejala: ' + r.sym + '\nDampak: ' + r.impact + '\n\nDugaan penyebab:\n' + r.hyp.map((h, i) => (i + 1) + '. ' + h).join('\n') + '\n\nYang perlu dicek:\n' + r.check.map(c => '- ' + c).join('\n') + '\n\nKirim /server untuk cek ulang sekarang.';
 }
@@ -1974,7 +2165,8 @@ async function healthRun(env, via) {
   const res = await hcProbeAll(env), now = Date.now(); let prev = null; try { prev = await kget(env, 'hc:last'); } catch (e) {}
   const sparse = !prev || now - prev > 30 * 60e3;   // jarak cek jarang (mis. cron harian): satu kali gagal sudah dianggap nyata
   for (const [name, r] of Object.entries(res)) {
-    if (!r) continue; const key = 'hc:' + name; let st = HC_MEM[key]; if (st === undefined) { try { st = await kget(env, key); } catch (e) { st = null; } }
+    if (!r) continue; if (name === 'Firestore') { try { await quotaSync(env, r); } catch (e) {} if (!r.ok && r.quota) continue; }   // kuota habis: pesan khusus di atas, bukan peringatan umum
+    const key = 'hc:' + name; let st = HC_MEM[key]; if (st === undefined) { try { st = await kget(env, key); } catch (e) { st = null; } }
     if (r.ok) {
       if (st && st.alertedAt) { try { await devNotify(env, 'SERVER PULIH: ' + name + '\nBerjalan normal lagi. Bermasalah sejak ' + wita(st.since) + ', sekitar ' + Math.max(1, Math.round((now - st.since) / 60000)) + ' menit.'); } catch (e) {} }
       HC_MEM[key] = null; if (st) { try { await env.KV.delete(key); } catch (e) {} } continue;
@@ -2241,11 +2433,11 @@ export default {
     if (req.method === 'GET' && url.pathname === '/setup') {   // buka sekali: /setup?key=SECRET untuk mendaftarkan webhook & menu perintah
       if (!safeEq(url.searchParams.get('key'), env.SECRET)) return new Response('denied', {status: 403});
       const a = await (await tg(env, 'setWebhook', {url: url.origin + '/', secret_token: env.SECRET, allowed_updates: ['message']})).text();
-      await tg(env, 'setMyCommands', {commands: [['start','Mulai / hubungkan ke token admin'],['perubahan','Perubahan website yang menunggu'],['yes','Konfirmasi perubahan website'],['no','Tolak perubahan website'],['tagih','Teks tunggakan siap salin'],['cek','Tunggakan satu siswa'],['lunas','Siswa yang sudah lunas'],['datasiswa','Data siswa lengkap (absen, NISN, nama, tgl lahir)'],['ulangtahun','Ulang tahun 30 hari ke depan'],['cari','Riwayat pembayaran satu siswa'],['batassaldo','Peringatan saldo menipis'],['undo','Batalkan perubahan bot terakhir'],['saldo','Saldo kas'],['hariini','Pemasukan & pengeluaran hari ini'],['bulanini','Ringkasan bulan ini'],['pengeluaran','Pengeluaran bulan ini'],['rekap','Rekap semua bulan'],['backup','Kirim file backup + simpan ke Drive'],['tunggakan10','10 tunggakan terbesar'],['kembalian','Kembalian yang belum diberikan'],['bayar','Centang kas siswa: /bayar nama'],['tunggakanlama','Daftar tunggakan lama'],['bayarlama','Terima bayaran tunggakan lama: /bayarlama nama'],['saldoawal','Lihat / atur saldo awal kas'],['catat','Catat pengeluaran: /catat 15000 ket #kategori'],['kategori','Pengeluaran per kategori bulan ini'],['lapor','Laporkan masalah ke developer: /lapor isi'],['pengumuman','Lihat / pasang pengumuman website'],['ya','Konfirmasi perubahan yang menunggu'],['batal','Batalkan perubahan yang menunggu'],['laporan','Laporan dari anggota'],['komentar','Komentar terbaru'],['online','Login website hari ini'],['jadwal','Jadwal pelajaran'],['pengingat','Hidup/matikan pengingat otomatis'],['hidup','Nyalakan notifikasi anggota login'],['mati','Matikan notifikasi anggota login'],['bantuan','Daftar perintah'],['logout','Putuskan bot dari ruang ini']].map(c => ({command: c[0], description: c[1]}))});
+      await tg(env, 'setMyCommands', {commands: [['start','Mulai / hubungkan ke token admin'],['bantuan','Daftar perintah'],['saldo','Saldo kas'],['hariini','Pemasukan & pengeluaran hari ini'],['bulanini','Ringkasan bulan ini'],['rekap','Rekap semua bulan'],['pengeluaran','Pengeluaran bulan ini'],['kategori','Pengeluaran per kategori bulan ini'],['datasiswa','Data siswa lengkap (absen, NISN, nama, tgl lahir)'],['ulangtahun','Ulang tahun 30 hari ke depan'],['jadwal','Jadwal pelajaran'],['tugas','Tugas yang belum selesai'],['pengumuman','Lihat / pasang pengumuman website'],['komentar','Komentar terbaru'],['online','Login website hari ini'],['tagih','Teks tunggakan siap salin'],['cek','Tunggakan satu siswa'],['cari','Riwayat pembayaran satu siswa'],['lunas','Siswa yang sudah lunas'],['tunggakan10','10 tunggakan terbesar'],['tunggakanlama','Daftar tunggakan lama'],['kembalian','Kembalian yang belum diberikan'],['bayar','Centang kas siswa: /bayar nama'],['bayarlama','Terima bayaran tunggakan lama: /bayarlama nama'],['catat','Catat pengeluaran: /catat 15000 ket #kategori'],['saldoawal','Lihat / atur saldo awal kas'],['undo','Batalkan perubahan bot terakhir'],['ya','Konfirmasi perubahan yang menunggu'],['batal','Batalkan perubahan yang menunggu'],['perubahan','Perubahan website yang menunggu'],['yes','Konfirmasi perubahan website'],['no','Tolak perubahan website'],['log','Log perubahan terbaru'],['laporan','Laporan dari anggota'],['server','Status server (kuota habis / normal)'],['backup','Kirim file backup + simpan ke Drive'],['batassaldo','Peringatan saldo menipis'],['pengingat','Hidup/matikan pengingat otomatis'],['hidup','Nyalakan notifikasi anggota login'],['mati','Matikan notifikasi anggota login'],['lapor','Laporkan masalah ke developer: /lapor isi'],['logout','Putuskan bot dari ruang ini']].map(c => ({command: c[0], description: c[1]}))});
       let dv = '';
       if (env.DEV_BOT_TOKEN) {   // bot developer (kedua)
         dv = ' | Bot developer: ' + await (await dtg(env, 'setWebhook', {url: url.origin + '/dev', secret_token: env.SECRET, allowed_updates: ['message']})).text();
-        await dtg(env, 'setMyCommands', {commands: [['start','Masuk sebagai developer'],['server','Cek kesehatan server sekarang'],['request','Daftar request token'],['selesai','Tandai request selesai: /selesai no'],['laporan','Laporan masalah dari admin'],['selesailapor','Tandai laporan selesai: /selesailapor no'],['kelas','Daftar kelas + status'],['cari','Cari kelas'],['info','Info satu kelas'],['kirim','Pesan ke admin kelas'],['backup','Backup kelas sekarang'],['cekbackup','Diagnosis + jalankan backup otomatis kelas'],['datasiswa','Data siswa satu kelas: /datasiswa XI.A2'],['jadwal','Jadwal backup otomatis'],['status','Status sistem'],['storage','Ukuran data tiap kelas'],['ping','Cek kesehatan server'],['log','Peristiwa terbaru'],['perbaikan','Mode perbaikan on/off'],['versi','Versi APK terbaru'],['hidup','Nyalakan notifikasi anggota login'],['mati','Matikan notifikasi anggota login'],['notif','Status notifikasi'],['uji','Tes jalur notifikasi'],['bantuan','Daftar perintah'],['logout','Putuskan chat ini']].map(c => ({command: c[0], description: c[1]}))});
+        await dtg(env, 'setMyCommands', {commands: [['start','Masuk sebagai developer'],['server','Cek kesehatan semua server + status kuota'],['request','Daftar request token'],['selesai','Tandai request selesai: /selesai no'],['laporan','Laporan masalah dari admin'],['selesailapor','Tandai laporan selesai: /selesailapor no'],['kelas','Daftar kelas + status'],['cari','Cari kelas'],['info','Info satu kelas'],['kirim','Pesan ke admin kelas'],['backup','Backup kelas sekarang'],['cekbackup','Diagnosis + jalankan backup otomatis kelas'],['datasiswa','Data siswa satu kelas: /datasiswa XI.A2'],['jadwal','Jadwal backup otomatis'],['status','Status sistem'],['storage','Ukuran data tiap kelas'],['ping','Ringkasan cepat server'],['log','Peristiwa terbaru'],['perbaikan','Mode perbaikan on/off'],['versi','Versi APK terbaru'],['hidup','Nyalakan notifikasi anggota login'],['mati','Matikan notifikasi anggota login'],['notif','Status notifikasi'],['uji','Tes jalur notifikasi'],['bantuan','Daftar perintah'],['logout','Putuskan chat ini']].map(c => ({command: c[0], description: c[1]}))});
       } else dv = ' | Bot developer: DEV_BOT_TOKEN belum diisi';
       return new Response('Webhook: ' + a + dv);
     }
@@ -2277,6 +2469,28 @@ export default {
       let out; try { out = await pfHandle(env, b.pf, rip); } catch (e) { out = {ok: false, code: 'err', error: 'Server bermasalah, coba lagi sebentar.'}; }
       return new Response(JSON.stringify(out), {headers: {...CORS, 'Content-Type': 'application/json'}});
     }
+    if (b && relayOk(env, b.k) && b.up && typeof b.up === 'object') {   // cadangan cek update: daftar rilis GitHub lewat Worker (jika alamat GitHub diblokir DNS/jaringan pengguna)
+      let out;
+      try {
+        if (overLimit('upi:' + rip, 30)) out = {ok: false, error: 'limit'};
+        else {
+          const ck = new Request('https://cache.local/gh-releases'); let r = null; try { r = await caches.default.match(ck); } catch (e) {}
+          if (!r) {
+            const g = await fetch('https://api.github.com/repos/BaksoTumpah/kas-kelas-app-update/releases?per_page=30', {headers: {'Accept': 'application/vnd.github+json', 'User-Agent': 'kas-kelas-worker'}});
+            if (!g.ok) throw new Error('HTTP ' + g.status);
+            const list = (await g.json()).map(x => ({tag_name: x.tag_name, name: x.name, draft: x.draft, prerelease: x.prerelease, body: String(x.body || '').slice(0, 900), html_url: x.html_url, assets: (x.assets || []).map(a => ({name: a.name, size: a.size, browser_download_url: a.browser_download_url}))}));
+            r = new Response(JSON.stringify({ok: true, list}), {headers: {'Content-Type': 'application/json', 'Cache-Control': 'max-age=300'}});
+            try { await caches.default.put(ck, r.clone()); } catch (e) {}
+          }
+          out = await r.json();
+        }
+      } catch (e) { out = {ok: false, error: String((e && e.message) || e).slice(0, 80)}; }
+      return new Response(JSON.stringify(out), {headers: {...CORS, 'Content-Type': 'application/json'}});
+    }
+    if (b && relayOk(env, b.k) && b.gu && typeof b.gu === 'object') {   // galeri / sampul album / pindah foto lama -> Drive kelas
+      let out; try { out = await guHandle(env, b.gu, rip); } catch (e) { out = {ok: false, code: 'err', error: 'Server bermasalah, coba lagi sebentar.'}; }
+      return new Response(JSON.stringify(out), {headers: {...CORS, 'Content-Type': 'application/json'}});
+    }
     if (b && relayOk(env, b.k) && b.ph && typeof b.ph === 'object') {   // foto profil
       let out; try { out = await phHandle(env, b.ph, rip); } catch (e) { out = {ok: false, code: 'err', error: 'Server bermasalah, coba lagi sebentar.'}; }
       return new Response(JSON.stringify(out), {headers: {...CORS, 'Content-Type': 'application/json'}});
@@ -2291,6 +2505,14 @@ export default {
     }
     if (b && relayOk(env, b.k) && b.cd && typeof b.cd === 'object') {   // hapus komentar sendiri
       let out; try { out = await cdHandle(env, b.cd, rip); } catch (e) { out = {ok: false, code: 'err', error: 'Server bermasalah, coba lagi sebentar.'}; }
+      return new Response(JSON.stringify(out), {headers: {...CORS, 'Content-Type': 'application/json'}});
+    }
+    if (b && relayOk(env, b.k) && b.qt && typeof b.qt === 'object') {   // laporan server kena batas / pulih dari aplikasi & website
+      let out; try { out = overLimit('qti:' + rip, 30) ? {ok: false, code: 'limit'} : await quotaAnnounce(env, b.qt.s === 'ok' ? 'ok' : 'hit', {w: b.qt.w ? 1 : 0, verify: true}); } catch (e) { out = {ok: false, code: 'err'}; }
+      return new Response(JSON.stringify(out), {headers: {...CORS, 'Content-Type': 'application/json'}});
+    }
+    if (b && relayOk(env, b.k) && b.ct && typeof b.ct === 'object') {   // pangkas komentar: simpan 20 terbaru
+      let out; try { out = await ctHandle(env, b.ct, rip); } catch (e) { out = {ok: false, code: 'err', error: 'Server bermasalah, coba lagi sebentar.'}; }
       return new Response(JSON.stringify(out), {headers: {...CORS, 'Content-Type': 'application/json'}});
     }
     if (b && relayOk(env, b.k) && b.an && typeof b.an === 'object') {   // notifikasi pengumuman admin

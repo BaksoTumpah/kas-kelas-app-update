@@ -203,6 +203,10 @@ tbody tr:last-child td{border-bottom:none;}
 .iconbtn{display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;padding:0;border-radius:var(--r-pill);
   background:var(--card);border:1px solid var(--line);color:var(--text);font-size:18px;line-height:1;cursor:pointer;font-family:inherit;box-shadow:var(--shadow-1);}
 .iconbtn.pill{padding:0 14px;gap:6px;font-size:12.5px;font-weight:600;white-space:nowrap;}
+.iconbtn#syncChip{display:none;position:relative;color:var(--amber,#d98a00);}
+.iconbtn#syncChip.on{display:inline-flex;}
+.iconbtn#syncChip.bad{color:var(--red);}
+.iconbtn#syncChip b{position:absolute;top:2px;right:0;min-width:16px;height:16px;border-radius:8px;background:var(--red);color:#fff;font-size:10px;line-height:16px;text-align:center;padding:0 3px;font-weight:700;}
 .iconbtn svg,.bnav svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;}
 .title{font-weight:800;font-size:17px;letter-spacing:-.025em;flex:1;cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .badge,.roleLabel{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.03em;border-radius:var(--r-pill);padding:3px 9px;margin-left:8px;vertical-align:middle;}
@@ -875,6 +879,7 @@ body.has-upd .iconbtn[aria-label="Buka menu"]::after{content:"";position:absolut
 <div class="topbar">
   <button class="iconbtn" onclick="toggleMenu(true)" aria-label="Buka menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h10"/></svg></button>
   <div class="title" id="pageTitle" onclick="openModal('title')">Kas Kelas</div>
+  <button class="iconbtn" id="syncChip" onclick="unsOpenInfo()" aria-label="Status kirim ke server"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 18.5a4.5 4.5 0 01-.4-9A6 6 0 0118.5 8.7 4 4 0 0118 18.5H7.5zM4 4l16 16"/></svg><b></b></button>
   <button class="iconbtn" id="btnQuickBackup" onclick="quickDriveBackup()" title="Backup ke Drive" aria-label="Backup ke Drive"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 18.5a4.5 4.5 0 0 1-.8-8.93A6 6 0 0 1 18.2 10a4 4 0 0 1-.7 8.5h-10z"/><path d="M12 16v-5m0 0-2 2m2-2 2 2"/></svg></button>
   <button class="iconbtn" id="btnAi" onclick="aiOpen()" title="Asisten AI" aria-label="Asisten AI"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.5 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg></button>
 </div>
@@ -904,6 +909,7 @@ body.has-upd .iconbtn[aria-label="Buka menu"]::after{content:"";position:absolut
   <div class="mitem" id="mi-drive" onclick="openModal('driveacc')">Sinkron Akun Google Drive</div>
   <h3>Lainnya</h3>
   <div class="mitem" id="mi-settings" onclick="openModal('settings')">Nilai &amp; Jadwal Checklist</div>
+  <div class="mitem" id="mi-demoq" style="display:none;" onclick="demoQuotaToggle()">Uji: server kena batas (demo)</div>
   <div class="mitem" id="mi-history" onclick="openModal('history')">Riwayat Perubahan <span id="chgBadge" style="display:none;background:var(--red);color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;margin-left:4px;"></span></div>
   <div class="mgroup" id="mg-data"><div class="mgh" onclick="ktMenuGrp(this)" role="button" aria-expanded="false"><span>Data</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div>
   <div class="mgb">
@@ -1174,11 +1180,27 @@ body.has-upd .iconbtn[aria-label="Buka menu"]::after{content:"";position:absolut
   <div class="mrow"><button class="btn" id="chgConfirmAll" style="display:none;" onclick="chgConfirmAll()">Konfirmasi Semua</button><button class="btn primary" onclick="closeModal('history')">Tutup</button></div>
 </div></div>
 
+<div class="modal-bg" id="modal-syncinfo"><div class="modal" style="max-width:440px;">
+  <h2 class="h">Status kirim ke server</h2>
+  <div id="syncInfoBody"></div>
+  <p class="small" style="margin-top:8px;">Semua perubahan lebih dulu disimpan di HP ini, lalu dikirim ke server. Kalau server penuh atau offline, data tetap aman di HP dan dikirim ulang otomatis.</p>
+  <div class="mrow"><button class="btn" onclick="exportXLSX()">Simpan cadangan (.xlsx)</button><button class="btn primary" id="syncSend" onclick="unsSendNow()">Kirim sekarang</button></div>
+  <div class="mrow"><button class="btn" onclick="closeModal('syncinfo')">Tutup</button></div>
+</div></div>
+
+<div class="modal-bg" id="modal-conflict"><div class="modal" style="max-width:440px;">
+  <h2 class="h">Data server berubah</h2>
+  <div id="conflictBody"></div>
+  <div class="mrow" style="margin-top:8px;"><button class="btn" style="width:100%;" onclick="exportXLSX()">1. Simpan cadangan data HP (.xlsx)</button></div>
+  <div class="mrow"><button class="btn" onclick="unsResolve('server')">Pakai data server</button><button class="btn" style="color:var(--red);border-color:var(--red);" onclick="unsResolve('mine')">Timpa server dengan data HP</button></div>
+  <div class="mrow"><button class="btn" onclick="closeModal('conflict')">Nanti dulu</button></div>
+</div></div>
+
 <div class="modal-bg" id="modal-impmon"><div class="modal">
   <h2 class="h">Impor tabel bulanan</h2>
   <p class="small" style="margin-bottom:8px;">Tiap sheet (satu bulan) dibuat jadi tabel centang. Nominal dibaca dari tulisan seperti "5k/kotak", tanggal yang nominalnya berbeda otomatis dipisah, centang TRUE dibaca sebagai sudah bayar.</p>
   <div id="impBody"></div>
-  <div class="mrow"><button class="btn" onclick="closeModal('impmon')">Batal</button><button class="btn primary" onclick="impApply()">Impor</button></div>
+  <div class="mrow"><button class="btn" onclick="closeModal('impmon')">Batal</button><button class="btn primary" onclick="impMonApply()">Impor</button></div>
 </div></div>
 
 <div class="modal-bg" id="modal-grp"><div class="modal">
@@ -1469,7 +1491,7 @@ body.has-upd .iconbtn[aria-label="Buka menu"]::after{content:"";position:absolut
     <b>Impor tabel bulanan dari Excel</b>
     <p class="small" style="margin:2px 0 8px;">Pilih file .xlsx (satu sheet = satu bulan). Aplikasi membuat tabel centang tiap bulan, lalu kamu bisa mengelompokkannya per kelas dan semester.</p>
     <div class="mrow"><button class="btn" onclick="impOpen()">Pilih file .xlsx</button><button class="btn" onclick="grpOpen()">Kelompok bulan</button></div>
-    <input type="file" id="impMonFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none" onchange="impPicked(this)">
+    <input type="file" id="impMonFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none" onchange="impMonPicked(this)">
   </div>
   <p class="small">Sisa tunggakan dari sebelum kelas memakai aplikasi. Tiap siswa punya kotak sendiri, jadi tanggal awal tiap siswa boleh berbeda.</p>
   <div class="card" style="margin:10px 0;">
@@ -1805,7 +1827,7 @@ function load(){
   return {appTitle:"Kas Kelas", students:DEFAULT_STUDENTS.map(n=>({short:n, long:n, nisn:'', nis:'', birthDate:'', kelas:''})), months:{}, expenses:{}, manualIncome:{}, token:null, role:null, roomId:null, pairTokens:null};
 }
 var __sizeWarned=0;
-function persistLocal(){ if(window.KT_DEMO) return; try{ var j=JSON.stringify(state); localStorage.setItem(KEY, j); ktSizeWarn(j.length); }catch(e){ showMsg('Penyimpanan penuh.'); } }
+function persistLocal(){ if(window.KT_DEMO) return; try{ var j=JSON.stringify(state); localStorage.setItem(KEY, j); ktSizeWarn(j.length); }catch(e){ showMsg('Penyimpanan penuh.'); } try{ idbMirrorSoon(); }catch(e){} }
 /* Data satu kelas disimpan sebagai SATU dokumen Firestore (batas 1 MB). Beri peringatan dini sebelum penuh. */
 function ktSizeWarn(n){
   try{
@@ -1815,6 +1837,7 @@ function ktSizeWarn(n){
   }catch(e){}
 }
 try{ document.addEventListener('visibilitychange',function(){ if(document.hidden){ try{ flushPendingPush(); }catch(e){} } }); }catch(e){}
+try{ window.addEventListener('pagehide',function(){ try{ flushPendingPush(); }catch(e){} }); }catch(e){}
 function isReadOnly(){ return !!((state.token||window.KT_DEMO) && state.role!=='editor'); }   // Anggota & Admin Kelas: keuangan/data siswa hanya lihat
 function save(){
   if(isReadOnly()){ showMsg('Token ini hanya untuk melihat (read-only), tidak bisa mengubah data.'); return; }
@@ -2395,7 +2418,9 @@ function openModal(id){
   if(id==='token'){ refreshTokenStatus(); }
   if(id==='driveacc'){ refreshDriveAccountUI(); driveRestore().then(refreshDriveAccountUI); glStatus(); }
   if(id==='backup'){ refreshLastBackupInfo(); abRender(); try{ rpMonthKey(); }catch(e){} }
-  if(id==='history'){ chgRender(); }
+  if(id==='history'){ chgRender(); try{ chgAudSub(); }catch(e){} }
+  if(id==='syncinfo'){ unsInfo(); }
+  if(id==='conflict'){ unsConflictFill(); }
   if(id==='appsettings'){
     var __ro=isReadOnly(); document.querySelector('#modal-appsettings .modal').classList.toggle('ro',__ro);   // User (lihat saja): hanya Kunci Aplikasi
     if(!__ro){ document.getElementById('appNameInput').value = state.appTitle; renderThemeSwatches(); __logoKey='\u0000'; ktApplyLogo(); }
@@ -2424,6 +2449,7 @@ function openTgBot(){
 }
 function closeModal(id){
   var el=document.getElementById('modal-'+id); if(!el||!el.classList.contains('open')||el.classList.contains('closing')) return;
+  if(id==='history'){ try{ chgAudStop(); }catch(e){} }
   el.classList.add('closing');
   setTimeout(function(){ if(el.classList.contains('closing')) el.classList.remove('open','closing'); },210);
 }
@@ -3621,7 +3647,7 @@ async function ensureAnonAuth(){
    Catatan: tanpa server sendiri, semua ini dicatat oleh klien ke Firestore
    dan ditegakkan oleh aturan Firestore (firestore.rules).
 =================================================================== */
-const KT_HOST='app', KT_VERSION='5.6';
+const KT_HOST='app', KT_VERSION='5.7';
 let ktSid=null, ktHb=null, ktSessUnsub=null, ktCfgUnsub=null, ktCfg={}, ktSeen={}, ktUpdDismissed=false;
 const ktRand=n=>{ const a=new Uint8Array(n); (window.crypto||{getRandomValues:x=>{for(let i=0;i<x.length;i++)x[i]=Math.floor(Math.random()*256);}}).getRandomValues(a); return Array.from(a).map(x=>x.toString(16).padStart(2,'0')).join(''); };
 function ktDeviceId(){
@@ -3685,7 +3711,7 @@ async function ktLog(type, f){
     await fbDb.collection('logs').add(doc);
   }catch(e){}
 }
-function ktView(what){ const k='v|'+what, now=Date.now(); if(ktSeen[k] && now-ktSeen[k]<300000) return; ktSeen[k]=now; ktLog('data_view',{what}); }   // dicatat maks. 1x / 5 menit
+function ktView(what){ const k='v|'+what; if(ktSeen[k]) return; ktSeen[k]=Date.now(); ktLog('data_view',{what}); }   // dicatat maks. 1x / 5 menit
 function ktExport(what){ ktLog('data_export',{what}); }
 async function ktFail(what, tgt, roomId){ ktLog('login_fail',{role:'anon', what, tgt:tgt||'', roomId:roomId||'', who:''}); }
 /* ---------- sesi / perangkat ---------- */
@@ -3703,7 +3729,7 @@ async function ktSessionStart(info){
     await fbDb.collection('sessions').doc(sid).set(Object.assign({}, b, {kind:info.kind, roomId:info.roomId||'', who:String(info.who||'').slice(0,60), startedAt:FV.serverTimestamp(), lastSeen:FV.serverTimestamp()}));
     ktSid=sid;
     ktSessUnsub=fbDb.collection('sessions').doc(sid).onSnapshot(s=>{ if(s.exists && s.data().revoked===true) ktForced('revoked'); }, err=>{ if(err && err.code==='permission-denied') ktForced('blocked'); });
-    ktHb=setInterval(ktHeartbeat, 240000);   // 4 menit: hemat kuota tulis
+    ktHb=setInterval(ktHeartbeat, 600000);   // 10 menit: hemat kuota tulis
   }catch(e){ ktSid=null; }
 }
 function ktHeartbeat(){
@@ -3735,9 +3761,10 @@ function ktWatchConfig(){
 /* cadangan: ambil ulang config tiap 45 dtk saat layar terlihat dan saat aplikasi dibuka lagi (jika pendengar realtime terputus) */
 async function ktPollConfig(){
   if(document.hidden || !fbInit()) return;
-  try{ await ensureAnonAuth(); const s=await fbDb.collection('config').doc('app').get(); const c=ktGhApply(s.exists?s.data():{}); ktCfgErr=''; if(JSON.stringify(c)!==JSON.stringify(ktCfg)){ ktCfg=c; ktApplyConfig(); } }catch(e){ ktCfgErr=(e&&e.code)||'error'; }
+  if(ktCfgUnsub && !ktCfgErr) return;   // pendengar realtime sehat -> tidak perlu baca ulang
+  try{ await ensureAnonAuth(); const s=await fbDb.collection('config').doc('app').get(); try{ usgAdd('r',1); }catch(e){} const c=ktGhApply(s.exists?s.data():{}); ktCfgErr=''; if(JSON.stringify(c)!==JSON.stringify(ktCfg)){ ktCfg=c; ktApplyConfig(); } }catch(e){ ktCfgErr=(e&&e.code)||'error'; }
 }
-try{ document.addEventListener('visibilitychange',function(){ if(!document.hidden){ if(!ktCfgUnsub) ktWatchConfig(); ktPollConfig(); } }); clearInterval(ktCfgPoll); ktCfgPoll=setInterval(ktPollConfig,45000); }catch(e){}
+try{ document.addEventListener('visibilitychange',function(){ if(!document.hidden){ if(!ktCfgUnsub) ktWatchConfig(); ktPollConfig(); } }); clearInterval(ktCfgPoll); ktCfgPoll=setInterval(ktPollConfig,300000); }catch(e){}
 function ktApplyConfig(){
   ktGhApply();
   const on=ktCfg.maintenanceOn===true, ov=document.getElementById('maintOverlay');
@@ -3761,15 +3788,30 @@ function ktOpenExternal(url){
   try{ window.open(url,'_blank','noopener,noreferrer'); }catch(e){ location.href=url; }
 }
 /* ===== Versi terbaru: SELALU dari GitHub Release (sumber tunggal). Nilai config/app.latestVersion di Firestore diabaikan bila GitHub terbaca. ===== */
+/* Ambil daftar rilis GitHub. Jalur utama langsung ke api.github.com; bila gagal (mis. DNS pemblokir iklan / jaringan membatasi), coba lewat server kelas (Worker). */
+async function ktGhReleases(per){
+  var err;
+  try{
+    var ctl=new AbortController(), tm=setTimeout(function(){ ctl.abort(); },9000);
+    var res=await fetch('https://api.github.com/repos/BaksoTumpah/kas-kelas-app-update/releases?per_page='+per,{headers:{'Accept':'application/vnd.github+json'},cache:'no-store',signal:ctl.signal});
+    clearTimeout(tm); if(!res.ok) throw new Error('HTTP '+res.status);
+    return await res.json();
+  }catch(e){ err=e; }
+  var r2=await fetch(TG_RELAY_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({k:TG_RELAY_KEY,up:{}})});
+  var j=await r2.json(); if(!j||!j.ok) throw err||new Error('gagal');
+  return j.list||[];
+}
+async function ktNetDiag(){   // cek tiap alamat yang dipakai aplikasi: terjangkau atau diblokir (DNS / jaringan)
+  var H=[['GitHub (cek update)','https://api.github.com/'],['GitHub (unduh APK)','https://github.com/'],['Server data Firebase','https://firestore.googleapis.com/'],['Login Google','https://www.googleapis.com/'],['Server kelas','https://icy-truth-bbad.fadilataufan14.workers.dev/']];
+  return Promise.all(H.map(async function(h){ try{ var c=new AbortController(), t=setTimeout(function(){ c.abort(); },6000); await fetch(h[1],{mode:'no-cors',cache:'no-store',signal:c.signal}); clearTimeout(t); return h[0]+': terjangkau'; }catch(e){ return h[0]+': <b>TIDAK terjangkau</b>'; } }));
+}
 var ktGh={v:'',url:'',at:0};
 try{ var __g=JSON.parse(localStorage.getItem('kt_gh')||'null'); if(__g&&__g.v) ktGh=__g; }catch(e){}
 function ktGhApply(o){ o=o||ktCfg; if(ktGh.v){ o.latestVersion=ktGh.v; if(ktGh.url) o.downloadUrl=ktGh.url; } return o; }
 async function ktGhSync(force){
   if(!force && ktGh.v && Date.now()-ktGh.at<30*60000) return ktGh;
   try{
-    var res=await fetch('https://api.github.com/repos/BaksoTumpah/kas-kelas-app-update/releases?per_page=15',{headers:{'Accept':'application/vnd.github+json'},cache:'no-store'});
-    if(!res.ok) throw new Error('HTTP '+res.status);
-    var list=await res.json(), best=null;
+    var list=await ktGhReleases(15), best=null;
     list.forEach(function(r){
       if(r.draft||r.prerelease) return; var m=String((r.tag_name||'')+' '+(r.name||'')).match(/(\d+(?:\.\d+)+)/); if(!m) return;
       if(!(r.assets||[]).some(function(x){ return /\.apk$/i.test(x.name); })) return;
@@ -4053,6 +4095,18 @@ async function dvLoadAll(){
   tk.docs.forEach(d=>{ const v=d.data()||{}; if(v.roomId) R(v.roomId).tokens.push({token:d.id, role:v.role, peers:v.peers}); });
   kas.docs.forEach(d=>{ const v=d.data()||{}; const r=R(d.id); r.kas=v.state||{}; r.kasDoc=v; r.kasBytes=dvBytes(v); });
   web.docs.forEach(d=>{ const v=d.data()||{}; const r=R(d.id); r.web=v; r.webDoc=v; r.webBytes=dvBytes(v); });
+  // kunjungan baru ada di sub-koleksi stats: gabungkan ke tampilan (data lama di dokumen website tetap dihitung)
+  await Promise.all(Object.keys(rooms).map(async id=>{ try{
+    const r=rooms[id]; if(!r.web) return;
+    const sn=await fbDb.collection('website').doc(id).collection('stats').orderBy(firebase.firestore.FieldPath.documentId(),'desc').limit(15).get();
+    const w=Object.assign({},r.web), vis=Object.assign({},w.visitors||{}), logs=(w.loginLogs||[]).slice();
+    sn.docs.forEach(d=>{ const v=d.data()||{};
+      if(d.id==='visits'){ Object.keys(v.visitors||{}).forEach(a=>{ const o=vis[a]||{count:0,last:''}, n=v.visitors[a]||{}; vis[a]={count:(Number(o.count)||0)+(Number(n.count)||0), last:(n.last||'')>(o.last||'')?n.last:o.last}; }); }
+      else if(/^d\d{4}-\d\d-\d\d$/.test(d.id)){ Object.keys(v.logs||{}).forEach(a=>{ const l=v.logs[a]||{}; logs.push({absen:a,name:l.name||('Absen '+a),date:d.id.slice(1),time:l.time||''}); }); }
+    });
+    logs.sort((x,y)=>((x.date||'')+' '+(x.time||'')).localeCompare((y.date||'')+' '+(y.time||'')));
+    w.visitors=vis; w.loginLogs=logs; r.web=w;
+  }catch(e){} }));
   dvData={rooms, loadedAt:Date.now()};
 }
 async function dvReload(){
@@ -4550,7 +4604,7 @@ async function dvClearLogs(days){
 /* ---------- 3. SESI & PERANGKAT ---------- */
 function dvSessList(){
   const now=Date.now();
-  return dvLive.sessions.map(s=>{ const last=dvMs(s.lastSeen)||dvMs(s.startedAt); return Object.assign({},s,{last, start:dvMs(s.startedAt), active:now-last<9*60e3 && s.revoked!==true}); }).sort((a,b)=>b.last-a.last);
+  return dvLive.sessions.map(s=>{ const last=dvMs(s.lastSeen)||dvMs(s.startedAt); return Object.assign({},s,{last, start:dvMs(s.startedAt), active:now-last<13*60e3 && s.revoked!==true}); }).sort((a,b)=>b.last-a.last);
 }
 const DV_KIND={developer:'Developer',admin:'Admin',user:'User'};
 function dvSessRow(s){
@@ -5465,8 +5519,10 @@ async function cloudWrite(roomId){
     b.set(fbDb.collection('kas').doc(roomId),{state:cs,sec:2});
     b.set(fbDb.collection('roster').doc(roomId),{pii:pii,wali:ktWaliClean(ktWaliList()[0]),walis:ktWaliList(),ts:cs.updatedAt});
     await b.commit();
+    try{ usgAdd('w',2); }catch(e){}
+    return cs.updatedAt;
   }catch(e){
-    if(e && e.code==='permission-denied'){ const old=cloudState(); await fbDb.collection('kas').doc(roomId).set({state:old}); }   // aturan lama: format lama
+    if(e && e.code==='permission-denied'){ const old=cloudState(); await fbDb.collection('kas').doc(roomId).set({state:old}); return old.updatedAt; }   // aturan lama: format lama
     else throw e;
   }
 }
@@ -5485,6 +5541,22 @@ async function refreshTokenStatus(){
   // Token tidak lagi ditampilkan terbuka di sini: admin melihatnya lewat tombol "Lihat Token Aktif".
   document.getElementById('tokenRotate').style.display=(state.token && state.role==='editor')?'block':'none';
 }
+function kasApply(remote){
+  applyingRemote=true;
+  let mine={token:state.token, role:state.role, roomId:state.roomId, pairTokens:state.pairTokens, wali:state.wali, walis:state.walis};
+  const prevPii=(state.students||[]).map(function(s){ return {nisn:s.nisn||'',nis:s.nis||'',birthDate:s.birthDate||'',birthYear:s.birthYear||0}; });
+  const legacyPii=(remote.state.students||[]).some(function(s){ return s && (s.nisn||s.nis||s.birthDate||s.birthYear); });
+  state = remote.state;
+  Object.assign(state, mine);
+  state.students=(state.students||[]).map(normStudent);
+  if(!legacyPii && prevPii.length===state.students.length) state.students.forEach(function(s,i){ s.nisn=prevPii[i].nisn; s.nis=prevPii[i].nis; s.birthDate=prevPii[i].birthDate; s.birthYear=prevPii[i].birthYear; });   // dokumen kas baru tak membawa identitas: pertahankan milik lokal
+  applyRoster();
+  state.months=state.months||{}; state.expenses=state.expenses||{}; state.manualIncome=state.manualIncome||{};
+  persistLocal(); try{ ktHistRemote(); }catch(e){}
+  renderDashboard();
+  applyingRemote=false;
+  if(legacyPii && state.role==='editor' && !window.__ktMigTried){ window.__ktMigTried=true; setTimeout(function(){ try{ schedulePush(); }catch(e){} },1500); }   // pindahkan identitas lama ke roster (sekali)
+}
 function subscribeToRoom(roomId){
   if(fbUnsub) fbUnsub();
   try{ chgWatch(roomId); }catch(e){}
@@ -5493,6 +5565,7 @@ function subscribeToRoom(roomId){
   if(rosterUnsub){ rosterUnsub(); rosterUnsub=null; } rosterLatest=null;
   if(state.role==='editor'){
     rosterUnsub = fbDb.collection('roster').doc(roomId).onSnapshot(rs=>{
+      try{ usgAdd('r',1); }catch(e){}
       rosterLatest = (rs.exists && Array.isArray(rs.data().pii)) ? rs.data().pii : null;
       var __rd=rs.exists?rs.data():null, __wl=(__rd && (Array.isArray(__rd.walis)||(__rd.wali&&typeof __rd.wali==='object'))) ? ktWaliNorm(Array.isArray(__rd.walis)?__rd.walis:[__rd.wali]) : null, __wch=false;
       if(__wl && JSON.stringify(__wl)!==JSON.stringify(ktWaliList())){ state.walis=__wl; state.wali=ktWaliClean(__wl[0]); __wch=true; }
@@ -5503,62 +5576,263 @@ function subscribeToRoom(roomId){
     if(snap.exists){
       let remote=snap.data();
       if(remote && remote.state){
-        applyingRemote=true;
-        let mine={token:state.token, role:state.role, roomId:state.roomId, pairTokens:state.pairTokens, wali:state.wali, walis:state.walis};
-        const prevPii=(state.students||[]).map(function(s){ return {nisn:s.nisn||'',nis:s.nis||'',birthDate:s.birthDate||'',birthYear:s.birthYear||0}; });
-        const legacyPii=(remote.state.students||[]).some(function(s){ return s && (s.nisn||s.nis||s.birthDate||s.birthYear); });
-        state = remote.state;
-        Object.assign(state, mine);
-        state.students=(state.students||[]).map(normStudent);
-        if(!legacyPii && prevPii.length===state.students.length) state.students.forEach(function(s,i){ s.nisn=prevPii[i].nisn; s.nis=prevPii[i].nis; s.birthDate=prevPii[i].birthDate; s.birthYear=prevPii[i].birthYear; });   // dokumen kas baru tak membawa identitas: pertahankan milik lokal
-        applyRoster();
-        state.months=state.months||{}; state.expenses=state.expenses||{}; state.manualIncome=state.manualIncome||{};
-        persistLocal(); try{ ktHistRemote(); }catch(e){}
-        renderDashboard();
-        applyingRemote=false;
-        if(legacyPii && state.role==='editor' && !window.__ktMigTried){ window.__ktMigTried=true; setTimeout(function(){ try{ schedulePush(); }catch(e){} },1500); }   // pindahkan identitas lama ke roster (sekali)
+        try{ usgAdd('r',1); }catch(e){}
+        var __rts=remote.state.updatedAt||0; UN.seen=__rts||1; UN.readBlock=false; if(UN.wait) UN.wait();
+        if(state.role==='editor' && unsMine()){
+          if(__rts<=(UNS.b||0)){ setTimeout(function(){ unsTry(false); },300); return; }   // gema tulisan sendiri / data lama: data HP lebih baru, jangan ditimpa
+          unsConflict(remote); return;   // admin lain sudah mengubah data server saat HP ini punya perubahan yang belum terkirim
+        }
+        if(UNS.room!==state.roomId){ UNS={room:state.roomId,b:0}; }
+        if(__rts>(UNS.b||0)){ UNS.b=__rts; unsSave(); }
+        kasApply(remote);
       }
     } else if(state.role==='editor'){
-      cloudWrite(roomId).catch(()=>{});
+      UN.seen=UN.seen||1; cloudWrite(roomId).catch(()=>{});
     }
   }, err=>{
+    try{ if(err && err.code==='resource-exhausted'){ UN.readBlock=true; if(UN.wait) UN.wait(); unsPaint(); if(!UN.qrep){ UN.qrep=1; unsQuotaReport('hit',0); } } }catch(e){}
     if(document.getElementById('modal-token').classList.contains('open')) document.getElementById('tokenStatus').textContent='Sinkron terputus: '+err.message;
   });
   fbUnsub=function(){ try{ kasUnsubOnly(); }catch(e){} if(rosterUnsub){ try{ rosterUnsub(); }catch(e){} rosterUnsub=null; } };
 }
-function schedulePush(){
+/* ===== Antrean kirim: data tidak boleh hilang walau server kena batas =====
+   Alur: perubahan SELALU disimpan ke HP dulu (persistLocal). 'UNS' (juga tersimpan di HP) menandai ada perubahan yang BELUM diterima server.
+   Penanda baru dihapus setelah server benar-benar menerima tulisan. Gagal -> coba lagi otomatis (jeda makin lama; bila kuota harian habis,
+   menunggu reset). Sebelum menulis, data server dicek: kalau admin lain sudah mengubahnya, data HP TIDAK menimpa, admin diminta memilih. */
+var UNS=(function(){ try{ var o=JSON.parse(localStorage.getItem('kk_uns')||'{}'); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } })();   // d:ada yang belum terkirim, s:sejak, n:jumlah perubahan, b:waktu data server terakhir yang dikenal, rev, room
+var UN={flight:false, again:false, tries:0, nextAt:0, pause:'', resetAt:0, conflict:null, seen:0, wait:null, readBlock:false, okBlind:false};
+var UN_STEPS=[5,15,30,60,120,300];
+function unsSave(){ if(window.KT_DEMO) return; try{ localStorage.setItem('kk_uns',JSON.stringify(UNS)); }catch(e){} }
+function unsMine(){ return !!(UNS.d && UNS.room===state.roomId); }
+function unsMark(){
+  if(UNS.room!==state.roomId){ UNS={room:state.roomId,b:0}; }
+  if(!UNS.d){ UNS.d=1; UNS.s=Date.now(); UNS.n=0; }
+  UNS.n=(UNS.n||0)+1; UNS.rev=(UNS.rev||0)+1; unsSave(); unsPaint(); idbMirrorSoon();
+}
+function unsResetAt(){   // kuota harian Firestore reset tengah malam waktu Pasifik
+  try{
+    var f=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'}), p={};
+    f.formatToParts(new Date()).forEach(function(x){ p[x.type]=parseInt(x.value,10); });
+    return Date.now()+(86400-((p.hour%24)*3600+p.minute*60+p.second))*1000+60000;
+  }catch(e){ return Date.now()+3600000; }
+}
+function unsClock(t){ try{ return new Date(t).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'}).replace(':','.'); }catch(e){ return ''; } }
+function unsWaitSeen(ms){ return new Promise(function(res){ if(UN.seen) return res(); var t=setTimeout(function(){ UN.wait=null; res(); },ms); UN.wait=function(){ clearTimeout(t); UN.wait=null; res(); }; }); }
+async function unsWrite(){
+  if(window.KT_DEMO){ await new Promise(function(r){ setTimeout(r,350); }); if(window.DEMO_Q){ throw {code:'resource-exhausted'}; } return Date.now(); }
+  await ensureAnonAuth();
+  return await cloudWrite(state.roomId);
+}
+async function unsTry(force){
+  if(!unsMine()) return true;
+  if(!window.KT_DEMO && !(state.token && state.role==='editor' && state.roomId && fbReadyFlag)) return false;
+  if(window.KT_DEMO && state.role!=='editor') return false;
+  if(UN.conflict){ unsPaint(); return false; }
+  if(UN.flight){ UN.again=true; return false; }
+  if(!force && Date.now()<UN.nextAt) return false;
+  if(!window.KT_DEMO && navigator.onLine===false){ UN.pause='net'; unsPaint(); return false; }
+  UN.flight=true; var rev=UNS.rev||0;
+  try{
+    if(!window.KT_DEMO && !UN.seen && !UN.readBlock) await unsWaitSeen(7000);
+    if(UN.conflict) throw {code:'conflict'};
+    if(!window.KT_DEMO && !UN.seen){ if(UN.readBlock && !UN.okBlind) throw {code:'blind'}; if(!UN.readBlock) throw {code:'unseen'}; }
+    var ts=await unsWrite();
+    UNS.b=ts||Date.now();
+    if((UNS.rev||0)===rev){ UNS.d=0; UNS.n=0; UNS.s=0; }
+    unsSave(); UN.tries=0; UN.nextAt=0; UN.pause=''; UN.okBlind=false; pushPending=!!UNS.d; UN.flight=false;
+    if(UN.qrep){ UN.qrep=0; unsQuotaReport('ok'); }
+    unsPaint(); idbMirrorSoon();
+    if(UNS.d||UN.again){ UN.again=false; setTimeout(function(){ unsTry(false); },700); }
+    return true;
+  }catch(e){
+    UN.flight=false; var c=(e&&e.code)||'', now=Date.now();
+    if(c!=='conflict'&&c!=='unseen'&&c!=='blind') UN.tries++;
+    if(c==='resource-exhausted' || /quota/i.test((e&&e.message)||'')){ UN.pause='quota'; UN.resetAt=unsResetAt(); UN.nextAt=Math.min(UN.resetAt,now+900000); if(!UN.qrep){ UN.qrep=1; unsQuotaReport('hit',1); } }
+    else if(c==='permission-denied'){ UN.pause='auth'; UN.nextAt=now+300000; }
+    else if(c==='invalid-argument'||c==='out-of-range'){ UN.pause='size'; UN.nextAt=now+600000; }
+    else if(c==='conflict'){ UN.pause=''; }
+    else if(c==='blind'){ UN.pause='blind'; UN.nextAt=now+600000; }
+    else if(c==='unseen'){ UN.pause='wait'; UN.nextAt=now+15000; }
+    else { UN.pause=(navigator.onLine===false?'net':'err'); UN.nextAt=now+UN_STEPS[Math.min(Math.max(UN.tries-1,0),UN_STEPS.length-1)]*1000; }
+    unsPaint();
+    return false;
+  }
+}
+function unsQuotaReport(st,w){   // kabari bot Telegram lewat Worker (server kena batas / pulih); Worker menghilangkan duplikat
   if(window.KT_DEMO) return;
-  if(!state.token || state.role!=='editor' || applyingRemote || !fbReadyFlag) return;
+  try{ if(typeof TG_RELAY_URL==='undefined'||!TG_RELAY_URL) return; fetch(TG_RELAY_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({k:TG_RELAY_KEY,qt:{s:st,w:w?1:0}})}).catch(function(){}); }catch(e){}
+}
+function unsTick(){ if(unsMine()){ unsPaint(); if(!UN.flight && !UN.conflict && Date.now()>=UN.nextAt) unsTry(false); } }
+try{
+  setInterval(function(){ try{ unsTick(); }catch(e){} },5000);
+  window.addEventListener('online',function(){ UN.nextAt=0; UN.tries=0; UN.pause=''; setTimeout(unsTick,500); });
+  document.addEventListener('visibilitychange',function(){ if(!document.hidden) setTimeout(unsTick,500); });
+}catch(e){}
+function schedulePush(){
+  if(window.KT_DEMO){ if(state.role!=='editor' || applyingRemote) return; }
+  else if(!state.token || state.role!=='editor' || applyingRemote) return;
+  unsMark();
+  if(!window.KT_DEMO && !fbReadyFlag) return;
   pushPending=true;
   clearTimeout(pushTimer);
-  pushTimer=setTimeout(async ()=>{
-    try{ await ensureAnonAuth(); await cloudWrite(state.roomId); pushPending=false; }catch(e){}
-  }, 700);
+  pushTimer=setTimeout(function(){ unsTry(false); }, 5000);   // tunda 5 detik: beberapa ketukan admin digabung jadi satu simpan (hemat kuota tulis); keluar/ditutup -> langsung dikirim
+}
+/* --- penanda di bilah atas + popup info --- */
+function unsPaint(){
+  var el=document.getElementById('syncChip'); if(!el) return;
+  var on=unsMine()||!!UN.conflict, age=Date.now()-(UNS.s||Date.now());
+  var show=!!UN.conflict || (on && (UN.tries>0 || UN.pause || age>6000));
+  el.classList.toggle('on',show);
+  el.classList.toggle('bad',!!UN.conflict||UN.pause==='quota'||UN.pause==='auth'||UN.pause==='size'||(age>10800000));
+  var b=el.querySelector('b'); if(b) b.textContent=UN.conflict?'!':String(UNS.n||1);
+  el.title=unsStatus();
+  if(document.getElementById('modal-syncinfo').classList.contains('open')) unsInfo();
+}
+function unsStatus(){
+  var n=UNS.n||1;
+  if(UN.conflict) return 'Data server berubah. Pilih data mana yang dipakai.';
+  if(UN.pause==='quota') return 'Server penuh (kuota harian). '+n+' perubahan aman di HP, dikirim otomatis sekitar '+unsClock(UN.resetAt||unsResetAt())+'.';
+  if(UN.pause==='net') return 'Offline. '+n+' perubahan menunggu sinyal.';
+  if(UN.pause==='auth') return 'Server menolak tulisan (izin). '+n+' perubahan tertahan di HP.';
+  if(UN.pause==='size') return 'Data terlalu besar untuk server. '+n+' perubahan tertahan di HP.';
+  if(UN.pause==='blind') return 'Server tidak bisa dibaca, jadi belum aman menulis. '+n+' perubahan tertahan di HP.';
+  if(UN.pause==='wait') return 'Menunggu data server sebelum mengirim. '+n+' perubahan.';
+  if(unsMine()) return 'Belum terkirim ke server. '+n+' perubahan, dicoba lagi otomatis.';
+  return 'Tersinkron.';
+}
+function unsOpenInfo(){ if(UN.conflict) openModal('conflict'); else openModal('syncinfo'); }
+function unsInfo(){
+  var el=document.getElementById('syncInfoBody'); if(!el) return;
+  var h='<div class="card" style="margin:0 0 8px;"><b>'+esc2(unsStatus())+'</b></div>';
+  if(unsMine()){
+    h+='<p class="small">Perubahan menunggu: <b>'+(UNS.n||1)+'</b> · sejak '+esc2(chgWhen(UNS.s||Date.now()))+'</p>';
+    if(UN.nextAt>Date.now() && !UN.flight) h+='<p class="small">Percobaan berikutnya sekitar '+esc2(unsClock(UN.nextAt))+'.</p>';
+    if(Date.now()-(UNS.s||Date.now())>10800000) h+='<p class="small" style="color:var(--red);">Sudah lebih dari 3 jam belum terkirim. Simpan cadangan file sekarang supaya aman kalau HP bermasalah.</p>';
+  } else h+='<p class="small">Semua perubahan sudah diterima server.</p>';
+  var u=usgGet();
+  h+='<p class="small" style="margin-top:8px;">Perkiraan pemakaian <b>perangkat ini</b> hari ini: baca ±'+u.r+', tulis ±'+u.w+'. Batas gratis Firebase (dipakai <b>semua pengguna bersama</b>): 50.000 baca dan 20.000 tulis per hari, reset sekitar '+esc2(unsClock(unsResetAt()))+'. Angka ini hanya perkiraan dari perangkat ini, bukan sisa kuota sebenarnya.</p>';
+  el.innerHTML=h;
+  var bs=document.getElementById('syncSend'); if(bs) bs.style.display=unsMine()?'':'none';
+}
+async function unsSendNow(){
+  if(!unsMine()){ closeModal('syncinfo'); return; }
+  if(UN.pause==='blind' || (UN.readBlock && !UN.seen)){
+    askConfirm({title:'Kirim tanpa memeriksa data server?', html:'Server sedang tidak bisa dibaca, jadi aplikasi tidak bisa memastikan admin lain belum mengubah data. Kalau ada, perubahan mereka bisa tertimpa. Lanjutkan hanya jika kamu satu-satunya admin yang aktif.', confirmLabel:'Ya, kirim', onConfirm:function(){ UN.okBlind=true; unsTry(true).then(function(ok){ showMsg(ok?'Terkirim ke server.':'Belum berhasil. Akan dicoba lagi otomatis.',3500); }); }});
+    return;
+  }
+  UN.nextAt=0; var ok=await unsTry(true); showMsg(ok?'Terkirim ke server.':unsStatus(),4500);
+}
+/* --- tabrakan: admin lain mengubah data server saat HP ini punya perubahan yang belum terkirim --- */
+function unsConflict(remote){
+  UN.conflict=remote.state; UN.pause=''; unsPaint();
+  if(!document.getElementById('modal-conflict').classList.contains('open')) openModal('conflict');
+}
+function unsConflictFill(){
+  var el=document.getElementById('conflictBody'); if(!el) return;
+  var rt=(UN.conflict&&UN.conflict.updatedAt)||Date.now();
+  el.innerHTML='<p class="small">Admin lain mengubah data di server pada <b>'+esc2(chgWhen(rt))+'</b>, padahal HP ini punya <b>'+(UNS.n||1)+' perubahan</b> yang belum terkirim (sejak '+esc2(chgWhen(UNS.s||Date.now()))+').</p><p class="small" style="margin-top:6px;">Aplikasi tidak menimpa apa pun sampai kamu memilih. <b>Saran:</b> simpan cadangan file dulu, lalu pilih salah satu.</p>';
+}
+function unsResolve(which){
+  var r=UN.conflict; if(!r) return;
+  if(which==='server'){
+    askConfirm({title:'Pakai data server?', html:'<b>'+(UNS.n||1)+' perubahan</b> di HP ini yang belum terkirim akan dibuang dari aplikasi. Simpan cadangan file dulu kalau ragu.', confirmLabel:'Ya, pakai data server', onConfirm:function(){
+      UN.conflict=null; UNS.d=0; UNS.n=0; UNS.s=0; UNS.b=r.updatedAt||0; unsSave(); kasApply({state:r}); unsPaint(); closeModal('conflict'); showMsg('Memakai data server.',3000);
+    }});
+  } else {
+    askConfirm({title:'Timpa data server dengan data HP?', html:'Perubahan admin lain di server yang belum ada di HP ini akan <b>hilang</b>. Simpan cadangan file dulu kalau ragu.', confirmLabel:'Ya, timpa server', onConfirm:function(){
+      UN.conflict=null; UNS.b=r.updatedAt||0; unsSave(); closeModal('conflict'); unsTry(true).then(function(ok){ showMsg(ok?'Data HP terkirim ke server.':unsStatus(),4000); });
+    }});
+  }
+}
+/* --- perkiraan pemakaian perangkat ini (baca/tulis hari ini, hari menurut waktu Pasifik) --- */
+var USG=(function(){ try{ var o=JSON.parse(localStorage.getItem('kk_usg')||'{}'); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } })();
+function usgDay(){ try{ return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles'}).format(new Date()); }catch(e){ return new Date().toISOString().slice(0,10); } }
+function usgGet(){ var d=usgDay(); if(USG.d!==d){ USG={d:d,r:0,w:0,wr:0,ww:0}; } return USG; }
+function usgAdd(k,n){
+  if(window.KT_DEMO) return; var u=usgGet(); u[k]=(u[k]||0)+(n||1);
+  try{ localStorage.setItem('kk_usg',JSON.stringify(u)); }catch(e){}
+  try{ if(u.r>=20000 && !u.wr){ u.wr=1; showMsg('Perangkat ini sudah memakai sekitar '+u.r+' baca hari ini. Kuota gratis dipakai bersama semua pengguna.',7000); } if(u.w>=8000 && !u.ww){ u.ww=1; showMsg('Perangkat ini sudah menulis sekitar '+u.w+' kali hari ini. Kuota gratis dipakai bersama semua pengguna.',7000); } }catch(e){}
+}
+/* --- salinan darurat di IndexedDB (cadangan kedua kalau penyimpanan utama HP dibersihkan sebelum data terkirim) --- */
+var IDBM={t:null};
+function idbOpen(){ return new Promise(function(res,rej){ try{ var r=indexedDB.open('kk_safety',1); r.onupgradeneeded=function(){ r.result.createObjectStore('s'); }; r.onsuccess=function(){ res(r.result); }; r.onerror=function(){ rej(r.error); }; }catch(e){ rej(e); } }); }
+function idbPut(k,v){ return idbOpen().then(function(db){ return new Promise(function(res,rej){ var tx=db.transaction('s','readwrite'); tx.objectStore('s').put(v,k); tx.oncomplete=function(){ res(); }; tx.onerror=function(){ rej(tx.error); }; }); }); }
+function idbGet(k){ return idbOpen().then(function(db){ return new Promise(function(res,rej){ var q=db.transaction('s','readonly').objectStore('s').get(k); q.onsuccess=function(){ res(q.result); }; q.onerror=function(){ rej(q.error); }; }); }); }
+function idbMirrorSoon(){
+  if(window.KT_DEMO || !(state.token && state.role==='editor')) return;
+  clearTimeout(IDBM.t);
+  IDBM.t=setTimeout(function(){ try{ idbPut('state',{at:Date.now(), room:state.roomId, dirty:!!UNS.d, n:UNS.n||0, json:JSON.stringify(state)}).catch(function(){}); }catch(e){} },1500);
+}
+async function unsRestoreCheck(){
+  try{
+    if(window.KT_DEMO || (state && state.token)) return;
+    var m=await idbGet('state'); if(!m || !m.dirty || !m.json) return;
+    askConfirm({title:'Pulihkan data yang belum terkirim?', html:'Data aplikasi di HP ini hilang, tetapi ditemukan salinan darurat dari <b>'+esc2(chgWhen(m.at))+'</b> yang belum sempat terkirim ke server ('+(m.n||1)+' perubahan). Pulihkan sekarang? Sebelum dikirim, aplikasi tetap memeriksa dulu apakah server berubah.', confirmLabel:'Ya, pulihkan', onConfirm:function(){
+      try{ localStorage.setItem(KEY,m.json); localStorage.setItem('kk_uns',JSON.stringify({d:1,room:m.room,s:m.at,n:m.n||1,rev:1,b:0})); }catch(e){}
+      location.reload();
+    }});
+  }catch(e){}
+}
+try{ setTimeout(unsRestoreCheck,3500); }catch(e){}
+function demoQuotaToggle(){
+  window.DEMO_Q=!window.DEMO_Q;
+  var el=document.getElementById('mi-demoq'); if(el) el.textContent=window.DEMO_Q?'Uji: server penuh — AKTIF (ketuk untuk matikan)':'Uji: server kena batas (demo)';
+  toggleMenu(false);
+  showMsg(window.DEMO_Q?'Demo: server dianggap penuh. Ubah data apa saja, lalu lihat penanda awan di bilah atas.':'Demo: server normal lagi. Perubahan tertahan akan terkirim otomatis.',5000);
+  if(!window.DEMO_Q){ UN.nextAt=0; UN.tries=0; UN.pause=''; setTimeout(unsTick,400); }
 }
 
 /* ===== Riwayat Perubahan keuangan =====
    - Perubahan dari WEBSITE masuk sebagai dokumen status 'pending' di kas/{room}/changes dan BELUM menyentuh data.
      Admin menekan Konfirmasi di sini -> baru ditulis ke data (pemasukan/pengeluaran ke state, tunggakan ke website/{room}).
    - Perubahan dari aplikasi ini dicatat sebagai 'applied' (hanya riwayat). Riwayat dibatasi 80 entri terbaru. */
-var CHG={unsub:null, unsubA:null, room:null, list:[], aud:{}, seen:{}, tried:{}, res:{}, busy:false, first:true};
-function chgStop(){ try{ if(CHG.unsub) CHG.unsub(); }catch(e){} try{ if(CHG.unsubA) CHG.unsubA(); }catch(e){} CHG={unsub:null, unsubA:null, room:null, list:[], aud:{}, seen:{}, tried:{}, res:{}, busy:false, first:true}; chgBadge(); }
+var CHG_PAGE=15;
+var CHG={unsub:null, unsubP:null, unsubA:null, room:null, list:[], rec:[], pen:[], aud:{}, seen:{}, tried:{}, res:{}, busy:false, first:true, n:CHG_PAGE, more:false, gotR:false, gotP:false};
+function chgStop(){ try{ if(CHG.unsub) CHG.unsub(); }catch(e){} try{ if(CHG.unsubP) CHG.unsubP(); }catch(e){} try{ if(CHG.unsubA) CHG.unsubA(); }catch(e){} CHG={unsub:null, unsubP:null, unsubA:null, room:null, list:[], rec:[], pen:[], aud:{}, seen:{}, tried:{}, res:{}, busy:false, first:true, n:CHG_PAGE, more:false, gotR:false, gotP:false}; chgBadge(); }
+/* Hemat kuota: hanya CHG_PAGE catatan terbaru + semua yang masih menunggu yang dimuat. Catatan lama dimuat bila diminta ("Muat lebih lama").
+   Detail admin (audit: nama, NISN) baru dimuat saat Riwayat dibuka. */
 function chgWatch(roomId){
   chgStop(); if(!roomId || !state.token || !fbInit()) return;
-  CHG.room=roomId;
-  CHG.unsub=fbDb.collection('kas').doc(roomId).collection('changes').orderBy('createdAt','desc').limit(300).onSnapshot(function(snap){
-    CHG.list=snap.docs.map(function(d){ var x=d.data(); x.id=d.id; return x; });
-    chgBadge();
+  CHG.room=roomId; CHG.n=CHG_PAGE; chgSub();
+}
+function chgMerge(){
+  if(!(CHG.gotR && CHG.gotP)) return;
+  var m={}; CHG.pen.concat(CHG.rec).forEach(function(x){ m[x.id]=x; });
+  CHG.list=Object.keys(m).map(function(k){ return m[k]; }).sort(function(a,b){ return (b.createdAt||0)-(a.createdAt||0); });
+  chgBadge();
+  if(document.getElementById('modal-history').classList.contains('open')) chgRender();
+  var wasFirst=CHG.first; CHG.first=false;
+  var done=function(){ chgOpenPopup(wasFirst); };
+  if(state.role==='editor') chgAutoRun().then(done); else done();
+}
+function chgSub(){
+  var room=CHG.room; if(!room) return;
+  var col=fbDb.collection('kas').doc(room).collection('changes');
+  try{ if(CHG.unsub) CHG.unsub(); }catch(e){} try{ if(CHG.unsubP) CHG.unsubP(); }catch(e){}
+  CHG.gotR=false; CHG.gotP=false;
+  CHG.unsub=col.orderBy('createdAt','desc').limit(CHG.n).onSnapshot(function(snap){
+    try{ usgAdd('r',snap.docChanges().length||1); }catch(e){}
+    CHG.rec=snap.docs.map(function(d){ var x=d.data(); x.id=d.id; return x; }); CHG.more=snap.size>=CHG.n; CHG.gotR=true; chgMerge();
+  }, function(){ CHG.gotR=true; chgMerge(); });
+  CHG.unsubP=col.where('status','==','pending').onSnapshot(function(snap){   // yang menunggu tidak boleh terlewat walau sudah tergeser dari 15 terbaru
+    try{ usgAdd('r',snap.docChanges().length||1); }catch(e){}
+    CHG.pen=snap.docs.map(function(d){ var x=d.data(); x.id=d.id; return x; }); CHG.gotP=true; chgMerge();
+  }, function(){ CHG.gotP=true; chgMerge(); });
+}
+function chgAudSub(){
+  if(state.role!=='editor' || !CHG.room || window.KT_DEMO) return;
+  try{ if(CHG.unsubA) CHG.unsubA(); }catch(e){}
+  CHG.unsubA=fbDb.collection('kas').doc(CHG.room).collection('audit').orderBy('ts','desc').limit(CHG.n).onSnapshot(function(snap){
+    try{ usgAdd('r',snap.docChanges().length||1); }catch(e){}
+    var m=Object.assign({},CHG.aud); snap.docs.forEach(function(d){ m[d.id]=d.data(); }); CHG.aud=m;
     if(document.getElementById('modal-history').classList.contains('open')) chgRender();
-    var wasFirst=CHG.first; CHG.first=false;
-    var done=function(){ chgOpenPopup(wasFirst); };
-    if(state.role==='editor') chgAutoRun().then(done); else done();
   }, function(){});
-  if(state.role==='editor'){   // detail lengkap (nama, NISN) hanya untuk admin
-    CHG.unsubA=fbDb.collection('kas').doc(roomId).collection('audit').orderBy('ts','desc').limit(300).onSnapshot(function(snap){
-      var m={}; snap.docs.forEach(function(d){ m[d.id]=d.data(); }); CHG.aud=m;
-      if(document.getElementById('modal-history').classList.contains('open')) chgRender();
-    }, function(){});
-  }
+}
+function chgAudStop(){ try{ if(CHG.unsubA) CHG.unsubA(); }catch(e){} CHG.unsubA=null; }
+function chgMore(){
+  CHG.n+=CHG_PAGE;
+  if(window.KT_DEMO){ chgRender(); return; }
+  chgSub(); if(CHG.unsubA) chgAudSub();
 }
 /* Perubahan dari website otomatis dikonfirmasi satu per satu (dari yang paling lama) begitu admin online. */
 async function chgAutoRun(){
@@ -5671,6 +5945,7 @@ function chgLog(kind, summary){   // -> id catatan (dipakai untuk menandai entri
       var b=fbDb.batch();
       b.set(ref,{src:'app', kind:kind, summary:summary, status:'applied', by:by, createdAt:now, appliedAt:now});
       b.set(root.collection('audit').doc(id),{ts:now, platform:'app', actor:a.name, role:a.role, absen:a.absen, nisn:a.nisn, kind:kind, summary:summary});
+      try{ usgAdd('w',2); }catch(e){}
       return b.commit();
     }).catch(function(){});
     return id;
@@ -5689,6 +5964,7 @@ function chgMarkEdit(id, before, after){
     ensureAnonAuth().then(function(){
       var b=fbDb.batch();
       b.update(root.collection('changes').doc(id),{summary:after, editedBy:a.name, editedAt:now});
+      try{ usgAdd('w',2); }catch(e){}
       b.set(root.collection('audit').doc(id),{edits:FV.arrayUnion({at:now,by:a.name,before:before,after:after}), lastEditAt:now},{merge:true});
       return b.commit();
     }).catch(function(){});
@@ -5728,6 +6004,7 @@ function chgRender(){
     if(c.voidedAt){ edits+='<div class="small" style="color:var(--red);">✕ Ditolak oleh '+chgEsc(chgAdm(c.voidedBy))+' · '+chgWhen(c.voidedAt)+' (data sudah dihapus dari kas)</div>'; }
     return '<div class="listrow" style="display:block;padding:6px 0;border-bottom:1px solid var(--line,#ddd);">'+(c.voidedAt?'<s style="opacity:.6;">'+chgEsc(c.summary)+'</s>':chgEsc(c.summary))+'<div class="small">'+st+' · '+chgPlat(c,a)+' · '+chgWhen(c.appliedAt||c.createdAt)+'</div><div class="small"><b>oleh '+who+'</b></div>'+edits+(c.note?'<div class="small" style="color:var(--red);">'+chgEsc(c.note)+'</div>':'')+btn+'</div>';
   }).join(''):'<p class="small">Belum ada riwayat.</p>';
+  if(CHG.more) h+='<div class="mrow" style="margin-top:8px;"><button class="btn" style="width:100%;" onclick="chgMore()">Muat lebih lama</button></div>';
   el.innerHTML=h;
   document.getElementById('chgConfirmAll').style.display=(ed && pend.length>1)?'inline-block':'none';
 }
@@ -5815,7 +6092,7 @@ async function chgConfirm(id, auto){
     try{ await chgApply(c); }
     catch(e){ await ref.update({status:'pending',appliedAt:firebase.firestore.FieldValue.delete()}).catch(function(){}); showMsg('Gagal menerapkan: '+e.message,4000); return false; }
     var pushed=await pushStateNow();   // kirim ke server SEKARANG supaya website dan aplikasi langsung sama
-    if(!pushed){ await ref.update({status:'pending',appliedAt:firebase.firestore.FieldValue.delete()}).catch(function(){}); showMsg('Gagal menyimpan ke server. Akan dicoba lagi saat online.',5000); return false; }
+    if(!pushed){ showMsg('Perubahan sudah diterapkan di HP dan masuk antrean kirim ke server.',5000); return true; }   // jangan dikembalikan ke pending: nanti diterapkan dua kali
     showMsg(auto?'Perubahan dari website otomatis diterapkan.':'Perubahan dikonfirmasi dan ditulis ke data.',3000);
     return true;
   }catch(e){ showMsg('Gagal: '+e.message,4000); return false; }
@@ -6000,14 +6277,39 @@ function impMoney(s){ var t=String(s||'').trim().toLowerCase(); if(!t) return 0;
   var n=m[1]; if(m[2]){ n=parseFloat(n.replace(',','.')); return Math.round(n*1000); } n=parseFloat(n.replace(/[.,](?=\d{3}(\D|$))/g,'').replace(',','.')); return isNaN(n)?0:Math.round(n); }
 function impParseSheet(sh){
   var C=function(r,c){ return sh.cells[r+','+c]||null; }, TX=function(r,c){ var x=C(r,c); return x?String(x.v).trim():''; };
-  var hr=-1; for(var r=0;r<6;r++){ if(/^no\.?$/i.test(TX(r,0)) && /nama/i.test(TX(r,1))) { hr=r; break; } }
-  if(hr<0) return null;
-  var maxC=0; Object.keys(sh.cells).forEach(function(k){ var c=parseInt(k.split(',')[1]); if(c>maxC) maxC=c; });
-  var dcols=[], kcol=-1;
-  for(var c=2;c<=maxC;c++){ var h=TX(hr,c), n=parseInt(h); if(/^\d{1,2}$/.test(h) && n>=1 && n<=31) dcols.push({c:c,d:n}); else if(/kemb/i.test(h)) kcol=c; }
-  if(!dcols.length) return null;
-  var rows=[], r2=hr+1; while(r2<hr+400){ var a=TX(r2,0), b=TX(r2,1); if(!/^\d+$/.test(a) || !b) break; rows.push({r:r2,no:parseInt(a),name:b}); r2++; }
-  if(!rows.length) return null;
+  /* Header dicari di mana saja (15 baris pertama, kolom mana pun): kolom nama + angka tanggal di sebelah kanannya.
+     Kolom nomor boleh bernama No / Absen / Nomor / Urut (atau tanpa judul, dipakai kolom tepat di kiri Nama). */
+  var maxC=0, maxR=0; Object.keys(sh.cells).forEach(function(k){ var q=k.split(','); if(+q[1]>maxC) maxC=+q[1]; if(+q[0]>maxR) maxR=+q[0]; });
+  var dayOf=function(x){ if(!x) return 0; var v=String(x.v).trim(), n, m;
+    if(/^\d{1,2}$/.test(v)){ n=parseInt(v); return (n>=1&&n<=31)?n:0; }
+    if(x.t==='n' && /^\d+(\.\d+)?$/.test(v) && parseFloat(v)>=30000 && parseFloat(v)<80000){ return new Date(Math.round((parseFloat(v)-25569)*86400000)).getUTCDate(); }
+    if((m=/^(\d{1,2})\s*[\/.\-]\s*\d{1,2}(?:\s*[\/.\-]\s*\d{2,4})?$/.exec(v))){ n=parseInt(m[1]); return (n>=1&&n<=31)?n:0; }
+    if((m=/^(\d{1,2})\s+[A-Za-z]{3,}\.?(?:\s+\d{2,4})?$/.exec(v))){ n=parseInt(m[1]); return (n>=1&&n<=31)?n:0; }
+    return 0; };
+  var hr=-1, cName=-1, cNo=-1, dcols=[], kcol=-1, why='';
+  for(var r=0;r<Math.min(15,maxR+1) && hr<0;r++){
+    for(var cn=0;cn<=maxC;cn++){
+      if(!/nama/i.test(TX(r,cn))) continue;
+      for(var dr=0;dr<=1 && hr<0;dr++){   // tanggal boleh di baris judul yang sama atau satu baris di bawahnya
+        var dc=[], kc=-1;
+        for(var c=cn+1;c<=maxC;c++){ var hx=C(r+dr,c), dd=dayOf(hx); if(dd) dc.push({c:c,d:dd}); else if(/kemb/i.test(TX(r+dr,c))||/kemb/i.test(TX(r,c))) kc=c; }
+        if(dc.length){ hr=r+dr; cName=cn; dcols=dc; kcol=kc; }
+      }
+      if(hr>=0) break;
+    }
+  }
+  if(hr<0){ sh.why='tidak ada kolom "Nama" dengan angka tanggal (1-31) di sebelah kanannya'; return null; }
+  for(var cc=cName-1;cc>=0;cc--){ var th=TX(hr,cc)||TX(hr-1,cc); if(/^(no\.?|absen|nomor|no\.?\s*absen|urut|no\.?\s*urut)$/i.test(th)){ cNo=cc; break; } }
+  if(cNo<0 && cName>0) cNo=cName-1;
+  if(kcol<0){ for(var c5=cName+1;c5<=maxC;c5++){ if(/kemb/i.test(TX(hr,c5))||/kemb/i.test(TX(hr-1,c5))){ kcol=c5; break; } } }
+  var rows=[], r2=hr+1, seq=0;
+  while(r2<hr+400){
+    var a=cNo>=0?TX(r2,cNo):'', b=TX(r2,cName);
+    if(!b || /^total/i.test(b) || /^jumlah/i.test(b)) break;
+    if(cNo>=0 && a && !/^\d+$/.test(a)) break;
+    seq++; rows.push({r:r2,no:/^\d+$/.test(a)?parseInt(a):seq,name:b}); r2++;
+  }
+  if(!rows.length){ sh.why='tidak ada baris siswa di bawah judul'; return null; }
   var lastS=r2-1, rateRe=/(\d+(?:[.,]\d+)?)\s*(k|rb|ribu)?\s*\/\s*(kotak|hari)/i, rateAt={};
   for(var rr=lastS+1; rr<=lastS+8; rr++){
     var hit=false; dcols.forEach(function(x){ var t=TX(rr,x.c), m=rateRe.exec(t); if(m){ hit=true; var ns=m[1]; if(/^\d{1,3}(\.\d{3})+$/.test(ns)) ns=ns.replace(/\./g,''); var n=parseFloat(ns.replace(',','.')); rateAt[x.c]=Math.round(m[2]?n*1000:n); } });
@@ -6023,23 +6325,23 @@ function impParseSheet(sh){
       if(on){ (chk[ri]=chk[ri]||{})[x.d]=1; nchk++; } });
     if(kcol>=0){ var kv=impMoney(TX(row.r,kcol)); if(kv>0 && kv<100) kv*=1000; if(kv>0) kemb[ri]=kv; }
   });
-  var fileTotal=0; for(var rr2=lastS+1; rr2<=lastS+12; rr2++){ if(/total\s*seluruh\s*kas/i.test(TX(rr2,1))){ for(var c4=2;c4<=4;c4++){ var mv=impMoney(TX(rr2,c4)); if(mv>0){ fileTotal=mv; break; } } break; } }
+  var fileTotal=0; for(var rr2=lastS+1; rr2<=lastS+12; rr2++){ if(/total\s*seluruh\s*kas/i.test(TX(rr2,cName)+' '+TX(rr2,0)+' '+TX(rr2,1))){ for(var c4=2;c4<=4;c4++){ var mv=impMoney(TX(rr2,c4)); if(mv>0){ fileTotal=mv; break; } } break; } }
   var mm=null, ym=/(\d{4})/.exec(sh.name), nm=sh.name.toLowerCase().replace(/[^a-z]/g,'').slice(0,3); if(IMP_MON[nm]) mm=IMP_MON[nm];
   return {name:sh.name,month:mm,year:ym?parseInt(ym[1]):0,dates:dcols.map(function(x){return x.d;}),rates:rates,hol:hol,rows:rows,chk:chk,kemb:kemb,nchk:nchk,fileTotal:fileTotal,noRate:dcols.some(function(x){ return rates[x.d]===undefined; })};
 }
-var IMP=null;
+var IMPM=null;
 function impOpen(){
   if(isReadOnly()){ showMsg('Token ini hanya untuk melihat (read-only).'); return; }
   var f=document.getElementById('impMonFile'); if(f){ f.value=''; f.click(); }
 }
-async function impPicked(inp){
+async function impMonPicked(inp){
   var f=inp.files&&inp.files[0]; if(!f) return;
   try{
     var shs=await impReadXlsx(f), list=[]; shs.forEach(function(s){ var p=impParseSheet(s); if(p) list.push(p); });
-    if(!list.length){ showMsg('Tidak ada tabel kas yang dikenali. Pastikan baris pertama berisi "No", "Nama Siswa", dan angka tanggal.',7000); return; }
+    if(!list.length){ showMsg('Tidak ada tabel kas yang terbaca'+(shs.length?' ('+shs.length+' sheet dicek; sheet "'+shs[0].name+'": '+(shs[0].why||'format tidak sesuai')+')':' (file kosong)')+'. Tabel harus punya kolom Nama dan angka tanggal 1-31 sebagai judul kolom.',9000); return; }
     var now=new Date(), sy=(now.getMonth()+1)>=7?now.getFullYear():now.getFullYear()-1;
     var withYear=list.filter(function(p){return p.year;})[0]; if(withYear&&withYear.month) sy=withYear.month>=7?withYear.year:withYear.year-1;
-    IMP={list:list,sy:sy,kelas:'',over:false};
+    IMPM={list:list,sy:sy,kelas:'',over:false};
     list.forEach(function(p){ p.on=!!p.month; p.sem=0; p.defRate=p.noRate?2000:0; });
     impRender(); openModal('impmon');
   }catch(e){ showMsg('Gagal membaca file: '+e.message,7000); }
@@ -6051,37 +6353,37 @@ function impMap(p){   // baris file -> indeks siswa di aplikasi (nama dulu; kala
   if(hit<p.rows.length*0.5 && st.length===p.rows.length){ map=p.rows.map(function(r,i){ return i; }); warn='nama tidak cocok, memakai urutan No'; }
   return {map:map,warn:warn,miss:p.rows.filter(function(r,i){ return map[i]<0; }).map(function(r){ return r.name; })};
 }
-function impMk(p){ if(!p.month) return ''; var y=p.year||(p.month>=7?IMP.sy:IMP.sy+1); return y+'-'+String(p.month).padStart(2,'0'); }
+function impMk(p){ if(!p.month) return ''; var y=p.year||(p.month>=7?IMPM.sy:IMPM.sy+1); return y+'-'+String(p.month).padStart(2,'0'); }
 function impIncome(p){ var t=0; Object.keys(p.chk).forEach(function(ri){ Object.keys(p.chk[ri]).forEach(function(d){ var rt=p.rates[d]!==undefined?p.rates[d]:p.defRate; t+=rt; }); }); return t; }
 function impRender(){
   var h='<div class="card" style="margin:0 0 8px;"><label>Tahun ajaran mulai (Juli\u2013Desember = tahun ini, Januari\u2013Juni = tahun berikutnya)</label>'+
-    '<input type="number" id="impSy" value="'+IMP.sy+'" min="2000" max="2100" style="width:100%;" onchange="IMP.sy=parseInt(this.value)||IMP.sy;impRender()">'+
-    '<label style="margin-top:8px;">Kelas untuk semua bulan yang diimpor</label><select id="impKelas" style="width:100%;" onchange="IMP.kelas=this.value"><option value="">Tanpa kelas</option>'+['X','XI','XII'].map(function(k){ return '<option value="'+k+'"'+(IMP.kelas===k?' selected':'')+'>Kelas '+k+'</option>'; }).join('')+'</select>'+
-    '<label style="margin-top:8px;display:flex;gap:6px;align-items:center;"><input type="checkbox" id="impOver" '+(IMP.over?'checked':'')+' onchange="IMP.over=this.checked"> Timpa bulan yang sudah ada isinya</label></div>';
+    '<input type="number" id="impSy" value="'+IMPM.sy+'" min="2000" max="2100" style="width:100%;" onchange="IMPM.sy=parseInt(this.value)||IMPM.sy;impRender()">'+
+    '<label style="margin-top:8px;">Kelas untuk semua bulan yang diimpor</label><select id="impKelas" style="width:100%;" onchange="IMPM.kelas=this.value"><option value="">Tanpa kelas</option>'+['X','XI','XII'].map(function(k){ return '<option value="'+k+'"'+(IMPM.kelas===k?' selected':'')+'>Kelas '+k+'</option>'; }).join('')+'</select>'+
+    '<label style="margin-top:8px;display:flex;gap:6px;align-items:center;"><input type="checkbox" id="impOver" '+(IMPM.over?'checked':'')+' onchange="IMPM.over=this.checked"> Timpa bulan yang sudah ada isinya</label></div>';
   var tot=0;
-  IMP.list.forEach(function(p,i){
+  IMPM.list.forEach(function(p,i){
     var mk=impMk(p), mp=impMap(p), inc=impIncome(p), ex=mk&&state.months[mk]&&(state.months[mk].dates||[]).length;
     if(p.on) tot+=inc;
     var rs={}; p.dates.forEach(function(d){ var rt=p.rates[d]!==undefined?p.rates[d]:p.defRate; rs[rt]=(rs[rt]||0)+1; });
     var rtxt=Object.keys(rs).map(function(k){ return (k>=1000&&k%1000===0?(k/1000)+'k':fmtRp(+k))+' \u00d7'+rs[k]; }).join(', ');
-    var warns=[]; if(!p.month) warns.push('nama sheet bukan nama bulan'); if(p.noRate) warns.push('nominal per kotak tidak terbaca'); if(mp.warn) warns.push(mp.warn); if(mp.miss.length) warns.push(mp.miss.length+' siswa tidak cocok: '+mp.miss.slice(0,3).join(', ')+(mp.miss.length>3?'\u2026':'')); if(ex) warns.push('bulan ini sudah ada isinya'+(IMP.over?' (akan ditimpa)':' (dilewati)'));
+    var warns=[]; if(!p.month) warns.push('nama sheet bukan nama bulan'); if(p.noRate) warns.push('nominal per kotak tidak terbaca'); if(mp.warn) warns.push(mp.warn); if(mp.miss.length) warns.push(mp.miss.length+' siswa tidak cocok: '+mp.miss.slice(0,3).join(', ')+(mp.miss.length>3?'\u2026':'')); if(ex) warns.push('bulan ini sudah ada isinya'+(IMPM.over?' (akan ditimpa)':' (dilewati)'));
     if(p.fileTotal && p.on) warns.push('info: total kas di file '+fmtRp(p.fileTotal));
-    h+='<div class="card" style="margin:6px 0;"><label style="display:flex;gap:8px;align-items:center;"><input type="checkbox" '+(p.on?'checked':'')+(p.month?'':' disabled')+' onchange="IMP.list['+i+'].on=this.checked;impRender()"> <b>'+chgEsc(p.name)+'</b>'+(mk?' \u2192 '+mkLabel(mk):'')+'</label>'+
+    h+='<div class="card" style="margin:6px 0;"><label style="display:flex;gap:8px;align-items:center;"><input type="checkbox" '+(p.on?'checked':'')+(p.month?'':' disabled')+' onchange="IMPM.list['+i+'].on=this.checked;impRender()"> <b>'+chgEsc(p.name)+'</b>'+(mk?' \u2192 '+mkLabel(mk):'')+'</label>'+
       '<div class="small">'+p.rows.length+' siswa \u00b7 '+p.dates.length+' tanggal \u00b7 nominal '+rtxt+' \u00b7 '+p.nchk+' centang \u00b7 uang dari centang <b>'+fmtRp(inc)+'</b></div>'+
-      '<div class="mrow" style="gap:6px;margin-top:4px;flex-wrap:wrap;"><select onchange="IMP.list['+i+'].sem=parseInt(this.value)||0" aria-label="Semester"><option value="0">Semester otomatis ('+(p.month&&p.month>=7?1:2)+')</option><option value="1"'+(p.sem===1?' selected':'')+'>Semester 1</option><option value="2"'+(p.sem===2?' selected':'')+'>Semester 2</option></select>'+
-      (p.noRate?'<input type="number" inputmode="numeric" min="0" value="'+p.defRate+'" placeholder="Nominal/kotak" style="width:120px;" onchange="IMP.list['+i+'].defRate=parseInt(this.value)||0;impRender()">':'')+'</div>'+
+      '<div class="mrow" style="gap:6px;margin-top:4px;flex-wrap:wrap;"><select onchange="IMPM.list['+i+'].sem=parseInt(this.value)||0" aria-label="Semester"><option value="0">Semester otomatis ('+(p.month&&p.month>=7?1:2)+')</option><option value="1"'+(p.sem===1?' selected':'')+'>Semester 1</option><option value="2"'+(p.sem===2?' selected':'')+'>Semester 2</option></select>'+
+      (p.noRate?'<input type="number" inputmode="numeric" min="0" value="'+p.defRate+'" placeholder="Nominal/kotak" style="width:120px;" onchange="IMPM.list['+i+'].defRate=parseInt(this.value)||0;impRender()">':'')+'</div>'+
       (warns.length?'<div class="small" style="color:var(--amber);">\u26a0 '+chgEsc(warns.join(' \u00b7 '))+'</div>':'')+'</div>';
   });
   h+='<p class="small">Uang dari centang yang diimpor akan <b>menambah total kas</b> sebesar <b>'+fmtRp(tot)+'</b>. Pastikan saldo awal belum memuat bulan-bulan ini supaya tidak dobel.</p>';
   document.getElementById('impBody').innerHTML=h;
 }
-function impApply(){
-  if(!IMP) return;
+function impMonApply(){
+  if(!IMPM) return;
   var done=[], skip=[], income=0;
-  IMP.list.forEach(function(p){
+  IMPM.list.forEach(function(p){
     if(!p.on || !p.month) return; var mk=impMk(p);
     if(isClosed(mk)){ skip.push(mkLabel(mk)+' (ditutup buku)'); return; }
-    var ex=state.months[mk]&&(state.months[mk].dates||[]).length; if(ex && !IMP.over){ skip.push(mkLabel(mk)+' (sudah ada)'); return; }
+    var ex=state.months[mk]&&(state.months[mk].dates||[]).length; if(ex && !IMPM.over){ skip.push(mkLabel(mk)+' (sudah ada)'); return; }
     var mp=impMap(p), m=ensureMonth(mk);
     var rt=function(d){ return p.rates[d]!==undefined?p.rates[d]:p.defRate; };
     var cnt={}; p.dates.forEach(function(d){ var r=rt(d); cnt[r]=(cnt[r]||0)+1; });
@@ -6091,13 +6393,13 @@ function impApply(){
     p.rows.forEach(function(row,ri){ var si=mp.map[ri]; if(si<0) return;
       Object.keys(p.chk[ri]||{}).forEach(function(d){ if(m.holiday[d]) return; (m.checks[si]=m.checks[si]||{})[d]={on:true,checkedAt:todayKey()}; });
       if(p.kemb[ri] && !(Number(state.students[si].pendingChange)>0)){ state.students[si].pendingChange=p.kemb[ri]; state.students[si].pendingChangeMk=mk; } });
-    if(IMP.kelas) m.kelas=IMP.kelas; else delete m.kelas; if(p.sem) m.sem=p.sem; else delete m.sem;
+    if(IMPM.kelas) m.kelas=IMPM.kelas; else delete m.kelas; if(p.sem) m.sem=p.sem; else delete m.sem;
     income+=incomeForMonth(mk); done.push(mkLabel(mk));
   });
   if(!done.length){ showMsg(skip.length?'Tidak ada yang diimpor: '+skip.join(', '):'Pilih minimal satu bulan.',6000); return; }
-  chgLog('import','Impor tabel bulanan dari file Excel: '+done.join(', ')+(IMP.kelas?' (Kelas '+IMP.kelas+')':''));
+  chgLog('import','Impor tabel bulanan dari file Excel: '+done.join(', ')+(IMPM.kelas?' (Kelas '+IMPM.kelas+')':''));
   save(); closeModal('impmon'); populateMonthSelect(); renderDashboard();
-  showMsg('Diimpor: '+done.join(', ')+(skip.length?'. Dilewati: '+skip.join(', '):'')+'.',8000); IMP=null;
+  showMsg('Diimpor: '+done.join(', ')+(skip.length?'. Dilewati: '+skip.join(', '):'')+'.',8000); IMPM=null;
 }
 
 /* ===== Kas Kegiatan =====
@@ -6213,13 +6515,12 @@ function blankData(title){
 async function pushStateNow(){
   if(window.KT_DEMO) return true;
   if(pushTimer){ clearTimeout(pushTimer); pushTimer=null; }
-  pushPending=false;
   if(!(state.token && state.role==='editor' && state.roomId && fbReadyFlag)) return true;
-  try{ await ensureAnonAuth(); await cloudWrite(state.roomId); return true; }
-  catch(e){ return false; }
+  unsMark();   // selalu masuk antrean tahan-lama dulu; berhasil atau tidak, data tidak hilang
+  return await unsTry(true);
 }
 // Hanya mengirim kalau memang ada perubahan yang belum terkirim (supaya tidak menimpa cloud dengan data yang belum termuat).
-async function flushPendingPush(){ if(pushPending) await pushStateNow(); }
+async function flushPendingPush(){ if(pushPending||unsMine()){ if(pushTimer){ clearTimeout(pushTimer); pushTimer=null; } await unsTry(UN.tries===0); } }
 
 /* Dialog konfirmasi umum (opsional: wajib mengetik kata tertentu) */
 let acCallback=null, acWord=null;
@@ -6401,6 +6702,7 @@ function startDemo(role){
   var d=demoBuild(); Object.keys(d).forEach(function(k){ state[k]=d[k]; });
   state.token=null; state.role=role; state.roomId=null; state.pairTokens=null; state.localOnly=false; state.demo=true;
   try{ demoLogSeed(); }catch(e){}
+  try{ var __dq=document.getElementById('mi-demoq'); if(__dq && role==='editor') __dq.style.display=''; }catch(e){}
   document.getElementById('gateTokenInput').value='';
   enterApp();
   setTimeout(function(){ showMsg('Mode DEMO ('+(role==='editor'?'Admin':'Anggota, hanya lihat')+'): data contoh, tidak disimpan. Muat ulang aplikasi untuk keluar.',7000); },600);
@@ -6984,8 +7286,9 @@ function renderExpenseHub(){
 var __logoKey='';
 function ktApplyLogo(){
   var l=(state&&state.logo)||''; if(l===__logoKey) return; __logoKey=l;
+  if(l && String(l).indexOf('data:')===0) setTimeout(function(){ try{ ktLogoMigrate(); }catch(e){} },4000);
   var root=document.documentElement, g=document.getElementById('gateLogo'), m=document.getElementById('menuLogo'), p=document.getElementById('logoPrev'), d=document.getElementById('logoDelBtn');
-  if(l){ root.setAttribute('data-logo','1'); if(g) g.src=l; if(m){ m.src=l; m.style.display=''; m.classList.add('cls-logo'); } if(p){ p.src=l; p.style.display=''; } if(d) d.style.display=''; try{ localStorage.setItem('kas_logo',l); }catch(e){} }
+  if(l){ root.setAttribute('data-logo','1'); [g,m,p].forEach(function(im){ if(im && !im.__lf){ im.__lf=1; im.addEventListener('error',function(){ if(this.getAttribute('src')!=='logo.png' && String(this.src).indexOf('drive.google.com')>=0){ this.src='logo.png'; } }); } }); if(g) g.src=l; if(m){ m.src=l; m.style.display=''; m.classList.add('cls-logo'); } if(p){ p.src=l; p.style.display=''; } if(d) d.style.display=''; try{ localStorage.setItem('kas_logo',l); }catch(e){} }
   else{ root.setAttribute('data-logo','1'); if(g) g.src='logo.png'; if(m){ m.classList.remove('cls-logo'); m.style.display=''; m.src='logo.png'; } if(p) p.style.display='none'; if(d) d.style.display='none'; try{ localStorage.removeItem('kas_logo'); }catch(e){} }
 }
 function ktLogoPrepare(file){
@@ -7012,12 +7315,34 @@ function uploadClassLogo(){
   var inp=document.getElementById('logoInput'), f=inp.files&&inp.files[0]; inp.value='';
   if(!f) return;
   if(isReadOnly()){ showMsg('Hanya admin yang bisa mengubah logo kelas.'); return; }
-  ktLogoPrepare(f).then(function(u){ state.logo=u; save(); ktApplyLogo(); showMsg('Logo kelas disimpan. Tampil di aplikasi dan website.'); }).catch(function(e){ showMsg(e.message||'Gagal memproses logo.'); });
+  ktLogoPrepare(f).then(async function(u){
+    if(window.KT_DEMO){ state.logo=u; save(); ktApplyLogo(); showMsg('Logo kelas disimpan (demo).'); return; }
+    showMsg('Mengunggah logo ke Google Drive…');
+    var r=await ktLogoRelay({act:'logo',adm:1,photo:u,old:state.logoFid||''});
+    if(!r.ok){ showMsg(r.error||'Gagal mengunggah logo.'); return; }
+    state.logo=r.url; state.logoFid=r.fid; save(); ktApplyLogo(); showMsg('Logo kelas disimpan di Google Drive. Tampil di aplikasi dan website.');
+  }).catch(function(e){ showMsg(e.message||'Gagal memproses logo.'); });
+}
+/* Logo disimpan di Google Drive kelas (lewat Worker); data kelas hanya berisi alamat thumbnail + id file, bukan gambar base64. */
+async function ktLogoRelay(g){
+  try{
+    g.t=state.token; var r=await fetch(TG_RELAY_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({k:TG_RELAY_KEY,gu:g})});
+    return await r.json();
+  }catch(e){ return {ok:false,error:'Tidak ada koneksi ke server. Coba lagi.'}; }
+}
+var __logoMig=false;
+async function ktLogoMigrate(){   // logo lama (base64 di data kelas) dipindahkan ke Drive otomatis sekali oleh Admin
+  if(__logoMig || window.KT_DEMO || !state || !state.token || state.role!=='editor' || !state.logo || String(state.logo).indexOf('data:')!==0) return;
+  __logoMig=true;
+  var r=await ktLogoRelay({act:'logo',adm:1,photo:state.logo,old:''});
+  if(r.ok){ state.logo=r.url; state.logoFid=r.fid; save(); __logoKey='\u0000'; ktApplyLogo(); }
 }
 function removeClassLogo(){
   if(isReadOnly()){ showMsg('Hanya admin yang bisa mengubah logo kelas.'); return; }
   if(!state.logo) return;
-  delete state.logo; save(); ktApplyLogo(); showMsg('Logo kelas dihapus. Kembali ke logo bawaan.');
+  var old=state.logoFid||'';
+  delete state.logo; delete state.logoFid; save(); ktApplyLogo(); showMsg('Logo kelas dihapus. Kembali ke logo bawaan.');
+  if(old && !window.KT_DEMO) ktLogoRelay({act:'logodel',adm:1,old:old});
 }
 try{ var __ls=localStorage.getItem('kas_logo'); if(__ls && !(state&&state.logo)){ var __g=document.getElementById('gateLogo'); if(__g){ __g.src=__ls; document.documentElement.setAttribute('data-logo','1'); } } }catch(e){}
 
@@ -7482,9 +7807,7 @@ function ktUpSize(n){ n=Number(n)||0; return n>1048576?(n/1048576).toFixed(1)+' 
 async function ktUpFetch(){
   var P=ktUpPlugin(), debug=true;
   if(P){ try{ ktUp.info=await P.info(); debug=!!ktUp.info.debuggable; }catch(e){} }
-  var res=await fetch('https://api.github.com/repos/'+KT_REPO+'/releases?per_page=30',{headers:{'Accept':'application/vnd.github+json'},cache:'no-store'});
-  if(!res.ok) throw new Error('HTTP '+res.status);
-  var list=await res.json(), best=null; ktUp.all=list;
+  var list=await ktGhReleases(30), best=null; ktUp.all=list;
   list.forEach(function(r){
     if(r.draft||r.prerelease) return; var v=ktUpVer(r); if(!v) return;
     var a=(r.assets||[]).filter(function(x){ return /\.apk$/i.test(x.name)&&(debug?/debug/i.test(x.name):!/debug/i.test(x.name)); })[0];
@@ -7507,7 +7830,10 @@ async function ktUpdCheck(){
       card.innerHTML='Versi terbaru <b>v'+dvEsc(best.v)+'</b> ('+ktUpSize(best.asset.size)+')<br>Kamu memakai <b>v'+dvEsc(KT_VERSION)+'</b>'+(notes?'<div class="upnotes">'+dvEsc(notes)+'</div>':'');
       card.style.display='block'; go.style.display='block'; go.disabled=false; go.textContent='Update sekarang';
     } else { document.body.classList.remove('has-upd'); ktUpSet('Aplikasi sudah <b>versi terbaru</b> (v'+dvEsc(KT_VERSION)+').',true); }
-  }catch(e){ ktUpSet('Tidak bisa memeriksa pembaruan. Periksa koneksi internet lalu coba lagi.'); }
+  }catch(e){
+    ktUpSet('Tidak bisa memeriksa pembaruan. Memeriksa koneksi…');
+    ktNetDiag().then(function(L){ ktUpSet('Tidak bisa memeriksa pembaruan.<br>'+L.join('<br>')+'<br><span style="font-size:12px;">Bila ada yang TIDAK terjangkau, alamat itu diblokir DNS atau jaringan. Coba DNS Pribadi <b>unfiltered.adguard-dns.com</b> atau matikan DNS lalu coba lagi.</span>',true); });
+  }
 }
 function ktUpdOpen(){ openModal('update'); ktUpdCheck(); }
 async function ktUpdGo(){
@@ -7559,6 +7885,20 @@ try{ var ktApp=window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.App; if(kt
       var nw=!!b&&ktVerCmp(KT_VERSION,b.v)<0; localStorage.setItem('kt_up_new',nw?'1':'0'); if(nw) document.body.classList.add('has-upd');
     }catch(e){}
   },6000);
+})();
+
+/* Urutan tumpukan popup: popup yang BARU dibuka selalu paling atas (popup di atas popup, mis. konfirmasi hapus di atas popup edit). */
+(function(){
+  try{
+    var mods=Array.prototype.slice.call(document.querySelectorAll('.modal-bg'));
+    var top=function(except){ var m=49; mods.forEach(function(x){ if(x!==except && x.classList.contains('open')){ var z=parseInt(x.style.zIndex||'0',10)||50; if(z>m) m=z; } }); return m; };
+    var mo=new MutationObserver(function(list){ list.forEach(function(r){
+      var el=r.target, isOpen=el.classList.contains('open');
+      if(isOpen && !el.__zOpen){ el.__zOpen=true; el.style.zIndex=String(Math.min(790,top(el)+1)); }
+      else if(!isOpen){ el.__zOpen=false; }
+    }); });
+    mods.forEach(function(el){ mo.observe(el,{attributes:true,attributeFilter:['class']}); });
+  }catch(e){}
 })();
 </script>
 </body>
