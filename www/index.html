@@ -3647,7 +3647,7 @@ async function ensureAnonAuth(){
    Catatan: tanpa server sendiri, semua ini dicatat oleh klien ke Firestore
    dan ditegakkan oleh aturan Firestore (firestore.rules).
 =================================================================== */
-const KT_HOST='app', KT_VERSION='5.7';
+const KT_HOST='app', KT_VERSION='5.8';
 let ktSid=null, ktHb=null, ktSessUnsub=null, ktCfgUnsub=null, ktCfg={}, ktSeen={}, ktUpdDismissed=false;
 const ktRand=n=>{ const a=new Uint8Array(n); (window.crypto||{getRandomValues:x=>{for(let i=0;i<x.length;i++)x[i]=Math.floor(Math.random()*256);}}).getRandomValues(a); return Array.from(a).map(x=>x.toString(16).padStart(2,'0')).join(''); };
 function ktDeviceId(){
@@ -5579,6 +5579,7 @@ function subscribeToRoom(roomId){
         try{ usgAdd('r',1); }catch(e){}
         var __rts=remote.state.updatedAt||0; UN.seen=__rts||1; UN.readBlock=false; if(UN.wait) UN.wait();
         if(state.role==='editor' && unsMine()){
+          if(snap.metadata && snap.metadata.hasPendingWrites) return;   // gema lokal dari tulisan HP ini sendiri yang belum dikonfirmasi server (sedang dikirim / antre offline): bukan admin lain
           if(__rts<=(UNS.b||0)){ setTimeout(function(){ unsTry(false); },300); return; }   // gema tulisan sendiri / data lama: data HP lebih baru, jangan ditimpa
           unsConflict(remote); return;   // admin lain sudah mengubah data server saat HP ini punya perubahan yang belum terkirim
         }

@@ -3,6 +3,9 @@
 Satu bagian per versi, judul `## X.Y.Z`. Isi bagian ini otomatis dipakai sebagai catatan GitHub Release
 dan dikirim ke situs ApkSwift saat APK dibangun. Tulis singkat saja.
 
+## 5.8
+Perbaikan: popup "Data server berubah" tidak lagi muncul salah saat HP mengirim perubahannya sendiri (gema tulisan lokal dianggap admin lain).
+
 ## 5.7
 Fitur baru: antrean simpan aman saat server penuh (data tidak hilang, otomatis terkirim ulang), semua foto dan logo kelas disimpan di Google Drive, cek update tetap jalan walau DNS memblokir GitHub, tunda simpan 5 detik. Perbaikan: impor siswa dan tunggakan lama, urutan popup bertumpuk, hemat kuota Firebase.
 
