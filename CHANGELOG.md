@@ -3,6 +3,9 @@
 Satu bagian per versi, judul `## X.Y.Z`. Isi bagian ini otomatis dipakai sebagai catatan GitHub Release
 dan dikirim ke situs ApkSwift saat APK dibangun. Tulis singkat saja.
 
+## 5.9
+Perbaikan: impor Excel dari Google Sheets (angka 1.0 terbaca salah, baris UANG MASUK dianggap siswa).
+
 ## 5.8
 Perbaikan: popup "Data server berubah" tidak lagi muncul salah saat HP mengirim perubahannya sendiri (gema tulisan lokal dianggap admin lain).
 
