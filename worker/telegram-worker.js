@@ -976,7 +976,7 @@ function nsTask(x) {
 function nsLessonIn(x) {   // format kabel dari aplikasi: {id,d,s,e,n,r,u}
   if (!x || typeof x !== 'object') return null; const id = nsNum(x.id), d = nsStr(x.d, 10), n = nsStr(x.n, 80), s = nsStr(x.s, 5), e = nsStr(x.e, 5);
   if (id <= 0 || !NS_DAYS.includes(d) || !n || !/^\d{2}:\d{2}$/.test(s) || !/^\d{2}:\d{2}$/.test(e)) return null;
-  return {id, d, n, s, e, r: nsStr(x.r, 60), u: nsNum(x.u)};
+  return {id, d, n, s, e, r: nsStr(x.r, 60), j: Math.max(0, Math.min(20, nsNum(x.j))), u: nsNum(x.u)};
 }
 function nsFlatSchedule(sch, now) {   // schedule{Hari:[..]} -> daftar datar (id dibuat stabil bila belum ada)
   const out = []; let fixed = false;
@@ -986,13 +986,13 @@ function nsFlatSchedule(sch, now) {   // schedule{Hari:[..]} -> daftar datar (id
       if (!j || typeof j !== 'object') continue;
       const jam = nsStr(j.jam, 20), m = /(\d{1,2})[:.](\d{2})\s*[-–—]\s*(\d{1,2})[:.](\d{2})/.exec(jam), pad = v => String(v).padStart(2, '0');
       let id = nsNum(j.id); if (id <= 0) { id = nsHashId(d + '|' + jam + '|' + nsStr(j.mapel, 80)); fixed = true; }
-      out.push({id, d, n: nsStr(j.mapel, 80), s: m ? pad(m[1]) + ':' + m[2] : '', e: m ? pad(m[3]) + ':' + m[4] : '', r: nsStr(j.ruang, 60), jam, u: nsNum(j.u)});
+      out.push({id, d, n: nsStr(j.mapel, 80), s: m ? pad(m[1]) + ':' + m[2] : '', e: m ? pad(m[3]) + ':' + m[4] : '', r: nsStr(j.ruang, 60), j: Math.max(0, Math.min(20, nsNum(j.jp))), jam, u: nsNum(j.u)});
     }
   }
   return {list: out, fixed};
 }
 function nsRebuildSchedule(list) {
-  const sch = {}; for (const x of list) { (sch[x.d] = sch[x.d] || []).push({id: x.id, jam: x.s && x.e ? x.s + '-' + x.e : (x.jam || ''), mapel: x.n, ruang: x.r || '', u: x.u}); }
+  const sch = {}; for (const x of list) { (sch[x.d] = sch[x.d] || []).push({id: x.id, jam: x.s && x.e ? x.s + '-' + x.e : (x.jam || ''), mapel: x.n, ruang: x.r || '', ...(x.j > 0 ? {jp: x.j} : {}), u: x.u}); }
   for (const d in sch) sch[d].sort((a, b) => String(a.jam).localeCompare(String(b.jam)));
   return sch;
 }
@@ -1025,13 +1025,13 @@ async function nsSync(env, a) {
     const key = o => JSON.stringify(o);
     const sets = [], sortT = mT.list.slice().sort((x, y) => x.id - y.id);
     if (editor && (key(sortT) !== key(curT.slice().sort((x, y) => x.id - y.id)) || key(mT.del) !== key(cur.tugasDel || {}))) { sets.push([['tugas'], sortT], [['tugasDel'], mT.del]); }
-    if (editor && (fl.fixed || key(mL.list.map(x => x.id + ':' + x.u + ':' + x.d + x.s + x.e + x.n + x.r).sort()) !== key(fl.list.map(x => x.id + ':' + x.u + ':' + x.d + x.s + x.e + x.n + x.r).sort()) || key(mL.del) !== key(cur.scheduleDel || {}))) { sets.push([['schedule'], nsRebuildSchedule(mL.list)], [['scheduleDel'], mL.del]); }
+    if (editor && (fl.fixed || key(mL.list.map(x => x.id + ':' + x.u + ':' + x.d + x.s + x.e + x.n + x.r + (x.j || 0)).sort()) !== key(fl.list.map(x => x.id + ':' + x.u + ':' + x.d + x.s + x.e + x.n + x.r + (x.j || 0)).sort()) || key(mL.del) !== key(cur.scheduleDel || {}))) { sets.push([['schedule'], nsRebuildSchedule(mL.list)], [['scheduleDel'], mL.del]); }
     return {sets, result: {tasks: sortT, lessons: mL.list, del: {tasks: mT.del, lessons: mL.del}}};
   };
   let res;
   if (editor) res = await fsUpdate(env, roomId, t, 'website/' + roomId, run);
   else res = run((await getDoc(env, 'website/' + roomId)) || {}).result;
-  return {ok: true, role: doc.role === 'staff' ? 'staff' : (editor ? 'editor' : 'viewer'), now, tasks: res.tasks, lessons: res.lessons.map(x => ({id: x.id, d: x.d, n: x.n, s: x.s, e: x.e, r: x.r, u: x.u})), del: res.del};
+  return {ok: true, role: doc.role === 'staff' ? 'staff' : (editor ? 'editor' : 'viewer'), now, tasks: res.tasks, lessons: res.lessons.map(x => ({id: x.id, d: x.d, n: x.n, s: x.s, e: x.e, r: x.r, j: x.j || 0, u: x.u})), del: res.del};
 }
 async function glHandle(env, g) {   // -> objek JSON untuk aplikasi
   const v = await verifyAdmin(env, g.t); if (!v) return {ok: false, error: 'Token Admin tidak valid'};
