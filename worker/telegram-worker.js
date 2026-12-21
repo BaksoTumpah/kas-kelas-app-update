@@ -978,6 +978,16 @@ function nsLessonIn(x) {   // format kabel dari aplikasi: {id,d,s,e,n,r,u}
   if (id <= 0 || !NS_DAYS.includes(d) || !n || !/^\d{2}:\d{2}$/.test(s) || !/^\d{2}:\d{2}$/.test(e)) return null;
   return {id, d, n, s, e, r: nsStr(x.r, 60), j: Math.max(0, Math.min(20, nsNum(x.j))), u: nsNum(x.u)};
 }
+function nsCfg(x) {   // pengaturan jadwal dari aplikasi: menit per JP tiap hari + jam istirahat. {u, jm:{Hari:menit}, br:[{id,s,e,n,d:[Hari]}]}
+  if (!x || typeof x !== 'object') return null; const jm = {}, br = [];
+  for (const d of NS_DAYS) { const v = Math.round(Number(x.jm && x.jm[d])); if (v >= 5 && v <= 180) jm[d] = v; }
+  for (const b of (Array.isArray(x.br) ? x.br : []).slice(0, 12)) {
+    if (!b || typeof b !== 'object') continue; const s = nsStr(b.s, 5), e = nsStr(b.e, 5);
+    if (!/^\d{2}:\d{2}$/.test(s) || !/^\d{2}:\d{2}$/.test(e) || s >= e) continue;
+    br.push({id: nsNum(b.id), s, e, n: nsStr(b.n, 30), d: (Array.isArray(b.d) ? b.d : []).filter(d => NS_DAYS.includes(d)).slice(0, 7)});
+  }
+  return {u: nsNum(x.u), jm, br};
+}
 function nsFlatSchedule(sch, now) {   // schedule{Hari:[..]} -> daftar datar (id dibuat stabil bila belum ada)
   const out = []; let fixed = false;
   for (const d of Object.keys(sch || {})) {
@@ -1006,11 +1016,20 @@ function nsMerge(cur, curDel, inc, incDel, now) {
   for (const id in del) if (now - del[id] > 60 * 864e5) delete del[id];
   return {list: [...map.values()], del};
 }
+// Cache kecil (di memori Worker, tanpa KV) untuk "token -> kelas & peran" selama 10 menit: sinkron Tugas cukup 1 pembacaan Firestore, bukan 2.
+// Hanya menentukan kelas/peran saat membaca; PENULISAN tetap diperiksa ulang oleh aturan Firestore memakai token asli, jadi token yang dicabut tidak bisa menulis.
+const nsTokMem = new Map(), NS_TOK_TTL = 600000;
+async function nsTokenDoc(env, t) {
+  const c = nsTokMem.get(t); if (c && Date.now() - c.at < NS_TOK_TTL) return c.doc;
+  const doc = await getDoc(env, 'tokens/' + encodeURIComponent(t));
+  if (doc && doc.roomId) { if (nsTokMem.size > 300) nsTokMem.clear(); nsTokMem.set(t, {at: Date.now(), doc: {roomId: doc.roomId, role: doc.role}}); } else nsTokMem.delete(t);
+  return doc;
+}
 async function nsSync(env, a) {
   const t = String((a && a.t) || '').trim().toUpperCase();
   if (!/^[A-Z0-9_-]{4,40}$/.test(t)) return {ok: false, error: 'Token tidak valid.'};
   if (overLimit('ns:' + t, 40)) return {ok: false, error: 'Terlalu sering sinkron. Coba beberapa menit lagi.'};
-  const doc = await getDoc(env, 'tokens/' + encodeURIComponent(t));
+  const doc = await nsTokenDoc(env, t);
   if (!doc || !doc.roomId) return {ok: false, error: 'Token tidak dikenal.'};
   const roomId = doc.roomId, editor = doc.role === 'editor' || doc.role === 'staff', now = Date.now();   // Admin Kelas (staff) boleh mengubah tugas & jadwal
   const incT = (Array.isArray(a.tasks) ? a.tasks : []).slice(0, 400).map(nsTask).filter(Boolean);
@@ -1026,12 +1045,14 @@ async function nsSync(env, a) {
     const sets = [], sortT = mT.list.slice().sort((x, y) => x.id - y.id);
     if (editor && (key(sortT) !== key(curT.slice().sort((x, y) => x.id - y.id)) || key(mT.del) !== key(cur.tugasDel || {}))) { sets.push([['tugas'], sortT], [['tugasDel'], mT.del]); }
     if (editor && (fl.fixed || key(mL.list.map(x => x.id + ':' + x.u + ':' + x.d + x.s + x.e + x.n + x.r + (x.j || 0)).sort()) !== key(fl.list.map(x => x.id + ':' + x.u + ':' + x.d + x.s + x.e + x.n + x.r + (x.j || 0)).sort()) || key(mL.del) !== key(cur.scheduleDel || {}))) { sets.push([['schedule'], nsRebuildSchedule(mL.list)], [['scheduleDel'], mL.del]); }
-    return {sets, result: {tasks: sortT, lessons: mL.list, del: {tasks: mT.del, lessons: mL.del}}};
+    const cc = nsCfg(cur.schedCfg), ic = editor ? nsCfg(a.cfg) : null, wc = ic && ic.u > (cc ? cc.u : 0) ? ic : cc;   // pengaturan jadwal: stempel u terbaru menang
+    if (wc === ic && ic) sets.push([['schedCfg'], ic]);
+    return {sets, result: {tasks: sortT, lessons: mL.list, cfg: wc, del: {tasks: mT.del, lessons: mL.del}}};
   };
   let res;
   if (editor) res = await fsUpdate(env, roomId, t, 'website/' + roomId, run);
   else res = run((await getDoc(env, 'website/' + roomId)) || {}).result;
-  return {ok: true, role: doc.role === 'staff' ? 'staff' : (editor ? 'editor' : 'viewer'), now, tasks: res.tasks, lessons: res.lessons.map(x => ({id: x.id, d: x.d, n: x.n, s: x.s, e: x.e, r: x.r, j: x.j || 0, u: x.u})), del: res.del};
+  return {ok: true, role: doc.role === 'staff' ? 'staff' : (editor ? 'editor' : 'viewer'), now, tasks: res.tasks, cfg: res.cfg || null, lessons: res.lessons.map(x => ({id: x.id, d: x.d, n: x.n, s: x.s, e: x.e, r: x.r, j: x.j || 0, u: x.u})), del: res.del};
 }
 async function glHandle(env, g) {   // -> objek JSON untuk aplikasi
   const v = await verifyAdmin(env, g.t); if (!v) return {ok: false, error: 'Token Admin tidak valid'};
@@ -1104,6 +1125,23 @@ function enc(v) {
 const fpSeg = s => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s) ? s : '`' + s.replace(/\\/g, '\\\\').replace(/`/g, '\\`') + '`';
 // build(cur) -> {sets: [[[jalur...], nilai], ...], result}. Hanya jalur itu yang diubah (field lain, mis. data dari aplikasi, tidak tersentuh).
 const DEL = {del: 1};   // nilai khusus untuk fsUpdate: hapus field itu
+// Reset log kunjungan & login website tiap Minggu: hapus website/<room>/stats/d<tanggal> + loginLogs lama. Jumlah kunjungan total (stats/visits) TIDAK disentuh.
+async function weeklyLogReset(env, roomId) {
+  const A = await idToken(env); let days = 0, logins = 0;
+  for (let round = 0; round < 6; round++) {
+    const r = await fetch(FS + 'website/' + roomId + '/stats?pageSize=100', {headers: {Authorization: 'Bearer ' + A}});
+    if (!r.ok) break;
+    const docs = ((await r.json()).documents || []).filter(d => /\/stats\/d[^/]+$/.test(d.name)); if (!docs.length) break;
+    let gone = 0;
+    for (const d of docs) {
+      try { const lg = d.fields && d.fields.logs && dec(d.fields.logs); if (lg && typeof lg === 'object') logins += Object.keys(lg).length; } catch (e) {}
+      const x = await fetch('https://firestore.googleapis.com/v1/' + d.name, {method: 'DELETE', headers: {Authorization: 'Bearer ' + A}}); if (x.ok || x.status === 404) { days++; gone++; }
+    }
+    if (!gone) break;
+  }
+  try { await fsUpdate(env, roomId, null, 'website/' + roomId, cur => Array.isArray(cur.loginLogs) && cur.loginLogs.length ? (logins += cur.loginLogs.length, {sets: [[['loginLogs'], []]], result: 1}) : {sets: [], result: 0}); } catch (e) {}
+  return {days, logins};
+}
 async function fsUpdate(env, roomId, token, docPath, build) {
   const A = token ? await wAuth(env, roomId, token) : {idToken: await idToken(env)};   // token null = akun layanan Worker
   for (let n = 0; n < 3; n++) {
@@ -2452,12 +2490,14 @@ export default {
     const td = today(), wd = new Date(Date.now() + 8 * 3600e3).getUTCDay(), keys = (await env.KV.list({prefix: 'room:'})).keys;
     try { await devDailyCheck(env); } catch (e) {}
     for (const k of keys) {
-      const roomId = k.name.slice(5), chats = await roomChats(env, roomId); if (!chats.length) continue;
+      const roomId = k.name.slice(5), chats = await roomChats(env, roomId); let lr = null;
+      if (wd === 0) { try { lr = await weeklyLogReset(env, roomId); } catch (e) {} }   // tiap Minggu, bersamaan dengan ringkasan mingguan
+      if (!chats.length) continue;
       try {
         const {state: st, web} = await load(env, roomId), msgs = [];
         if (isTagihDay(st, td)) msgs.push('Hari ini hari tagih kas.\n\n' + tagihText(st, web, td));
         if (wd === 0) { let inc = 0, exp = 0; new Set([...Object.keys(st.months || {}), ...Object.keys(st.manualIncome || {}), ...Object.keys(st.expenses || {}), ...oldPayMonths(st)]).forEach(x => { inc += incMonth(st, x); exp += expMonth(st, x); });
-          const rows = arrears(st, web).filter(x => x.total > 0); msgs.push('Ringkasan mingguan ' + (st.appTitle || 'Kas Kelas') + '\nSaldo: ' + rp(inc - exp + openingOf(st)) + '\nTunggakan: ' + rows.length + ' siswa, total ' + rp(rows.reduce((a, x) => a + x.total, 0))); }
+          const rows = arrears(st, web).filter(x => x.total > 0); msgs.push('Ringkasan mingguan ' + (st.appTitle || 'Kas Kelas') + '\nSaldo: ' + rp(inc - exp + openingOf(st)) + '\nTunggakan: ' + rows.length + ' siswa, total ' + rp(rows.reduce((a, x) => a + x.total, 0)) + (lr ? '\nLog kunjungan & login website minggu ini sudah direset (' + lr.logins + ' catatan login dibersihkan).' : '')); }
         const bd = birthdayList(st, td, 1).filter(x => x.left === 1); if (bd.length) msgs.push('Besok ulang tahun: ' + bd.map(x => x.name).join(', ') + ' (' + dlabel(bd[0].ds) + ')');
         const lw = await lowBalanceCheck(env, roomId, st); if (lw) { const lastW = await kget(env, 'lbw:' + roomId); if (!lastW || Date.now() - lastW > 3 * 86400e3) { msgs.push(lw); await kput(env, 'lbw:' + roomId, Date.now()); } }
         const abc = await kget(env, 'ab:' + roomId), abl = await kget(env, 'abl:' + roomId);
