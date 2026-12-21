@@ -3,6 +3,9 @@
 Satu bagian per versi, judul `## X.Y.Z`. Isi bagian ini otomatis dipakai sebagai catatan GitHub Release
 dan dikirim ke situs ApkSwift saat APK dibangun. Tulis singkat saja.
 
+## 6.0
+Fitur baru: titik rupiah otomatis di semua kolom nominal, unggah bukti di belakang layar (foto dan video, sampai 5 lampiran), ID dan nama berkas bukti di Drive (0001_cashout_21/06/2026), tahan lama tarif untuk keterangan, tahan lama bulan untuk hapus, tunggakan per semester dan kelas (kelas custom), tanggal libur merah. Perbaikan: teks tidak ikut terblok, daftar tunggakan tanpa baris Rp0, cek update tanpa GitHub API.
+
 ## 5.9
 Perbaikan: impor Excel dari Google Sheets (angka 1.0 terbaca salah, baris UANG MASUK dianggap siswa).
 

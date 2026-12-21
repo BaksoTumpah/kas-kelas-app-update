@@ -359,6 +359,16 @@ async function photoDir(env, room, sub) {   // folder "Backup Kas Kelas (nama)" 
   }
   return {tok, id, k};
 }
+// Nama berkas di Drive dibuat terbaca (bukan acak): <jenis>_<keterangan>_<tanggal jam WITA>
+const fnSafe = (x, n) => String(x == null ? '' : x).replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n || 40);
+const fnStamp = () => { const i = new Date(Date.now() + 8 * 3600e3).toISOString(); return i.slice(0, 10) + ' ' + i.slice(11, 19).replace(/:/g, '.'); };
+async function proofNextId(env, room) { const k = 'pseq:' + room; const n = (Number(await env.KV.get(k)) || 0) + 1; await env.KV.put(k, String(n)); return String(n).padStart(4, '0'); }   // nomor bukti urut per kelas: 0001, 0002, ...
+async function proofName(env, room, pr, ext) {   // -> {pid, name}; nama: 0001_cashout_21/06/2026 (cashin = uang masuk), lampiran ke-2 dst diberi _2, _3
+  const kind = pr.kind === 'in' ? 'cashin' : pr.kind === 'out' ? 'cashout' : '', ds = String(pr.date || '');
+  if (!kind || !/^\d{4}-\d{2}-\d{2}$/.test(ds)) return {pid: '', name: fnStamp() + ext};   // klien lama: nama berdasarkan waktu
+  const pid = /^\d{4,6}$/.test(String(pr.pid || '')) ? String(pr.pid) : await proofNextId(env, room), n = Math.max(1, Math.min(5, Number(pr.n) || 1));
+  return {pid, name: pid + '_' + kind + '_' + ds.slice(8, 10) + '/' + ds.slice(5, 7) + '/' + ds.slice(0, 4) + (n > 1 ? '_' + n : '') + ext};
+}
 async function photoPut(env, room, sub, name, img) {   // -> id file Drive (dibuat "siapa saja dengan link boleh melihat")
   const d = await photoDir(env, room, sub); if (!d) throw new Error('NODRIVE');
   const bin = atob(img.b64), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -399,7 +409,7 @@ async function guHandle(env, g, ip) {
       const img = imgParse(g.photo, 700000); if (!img) return {ok: false, code: 'bad', error: 'Foto tidak valid atau terlalu besar.'};
       const alb = String(g.albumId || ''); if (!/^[A-Za-z0-9_-]{0,40}$/.test(alb)) return {ok: false, code: 'bad', error: 'Album tidak valid.'};
       const id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-      let fid; try { fid = await photoPut(env, room, 'Galeri Kelas', id + '.jpg', img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; throw e; }
+      let fid; try { fid = await photoPut(env, room, 'Galeri Kelas', 'Galeri' + (fnSafe(g.label, 30) ? '_' + fnSafe(g.label, 30) : '') + '_' + fnStamp() + '_' + id.slice(-4) + '.jpg', img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; throw e; }
       const url = thumbUrl(fid, 400);
       await fsUpdate(env, room, null, base + 'gallery/' + id, () => ({sets: [[['photo'], url], [['fid'], fid], [['addedAt'], Date.now()], [['albumId'], alb], [['by'], String(who.absen)]], result: 1}));
       return {ok: true, id, photo: url, fid};
@@ -414,7 +424,7 @@ async function guHandle(env, g, ip) {
     if (g.act === 'cover') {
       if (!who.editor) return {ok: false, code: 'perm', error: 'Sampul album hanya bisa diatur Admin.'};
       const img = imgParse(g.photo, 300000); if (!img) return {ok: false, code: 'bad', error: 'Foto sampul tidak valid atau terlalu besar.'};
-      let fid; try { fid = await photoPut(env, room, 'Sampul Album', 'sampul-' + Date.now() + '.jpg', img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; throw e; }
+      let fid; try { fid = await photoPut(env, room, 'Sampul Album', 'Sampul_' + (fnSafe(g.label, 30) || 'album') + '_' + fnStamp() + '.jpg', img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; throw e; }
       return {ok: true, fid, url: thumbUrl(fid, 480)};
     }
     if (g.act === 'logo' || g.act === 'logodel') {   // logo kelas (aplikasi, Admin) -> Drive; berkas logo lama dihapus bila id-nya sama dengan yang tercatat di data kelas
@@ -422,7 +432,7 @@ async function guHandle(env, g, ip) {
       const {state: st0} = await load(env, room), prev = String((st0 && st0.logoFid) || '');
       if (g.act === 'logodel') { if (prev && prev === String(g.old || '')) await photoRm(env, room, prev); return {ok: true}; }
       const img = imgParse(g.photo, 250000); if (!img) return {ok: false, code: 'bad', error: 'Logo tidak valid atau terlalu besar.'};
-      let fid; try { fid = await photoPut(env, room, 'Logo Kelas', 'logo-' + Date.now() + (img.mime === 'image/png' ? '.png' : img.mime === 'image/webp' ? '.webp' : '.jpg'), img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; throw e; }
+      let fid; try { fid = await photoPut(env, room, 'Logo Kelas', 'Logo_Kelas_' + fnStamp() + (img.mime === 'image/png' ? '.png' : img.mime === 'image/webp' ? '.webp' : '.jpg'), img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; throw e; }
       if (prev && prev === String(g.old || '') && prev !== fid) await photoRm(env, room, prev);
       return {ok: true, fid, url: thumbUrl(fid, 192)};
     }
@@ -437,7 +447,7 @@ async function guHandle(env, g, ip) {
         const o = {}; for (const k in (d.fields || {})) o[k] = dec(d.fields[k]); const id = d.name.split('/').pop(), fld = col === 'albums' ? 'cover' : 'photo';
         if (o.deleted || typeof o[fld] !== 'string' || !o[fld].startsWith('data:')) continue;
         const img = imgParse(o[fld], 1100000); if (!img) { left++; continue; }
-        let fid; try { fid = await photoPut(env, room, col === 'gallery' ? 'Galeri Kelas' : col === 'photos' ? 'Foto Profil' : 'Sampul Album', col + '-' + id + '.jpg', img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; left++; continue; }
+        let fid; try { fid = await photoPut(env, room, col === 'gallery' ? 'Galeri Kelas' : col === 'photos' ? 'Foto Profil' : 'Sampul Album', (col === 'gallery' ? 'Galeri_lama_' : col === 'photos' ? 'Profil_lama_absen' : 'Sampul_lama_') + fnSafe(id, 30) + '.jpg', img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; left++; continue; }
         const url = thumbUrl(fid, col === 'photos' ? 320 : col === 'albums' ? 480 : 400);
         await fsUpdate(env, room, null, base + col + '/' + id, () => ({sets: [[[fld], url], [[col === 'albums' ? 'coverFid' : 'fid'], fid]], result: 1})); moved++;
       }
@@ -476,7 +486,7 @@ async function phHandle(env, g, ip) {
     }
     const img = imgParse(g.photo, 260000); if (!img) return {ok: false, code: 'bad', error: 'Foto tidak valid atau terlalu besar.'};
     const prev = await getDoc(env, path); let fid;
-    try { fid = await photoPut(env, room, 'Foto Profil', 'absen-' + absen + '-' + Date.now() + '.jpg', img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; throw e; }
+    try { fid = await photoPut(env, room, 'Foto Profil', 'Profil_Absen' + fnSafe(absen, 6).padStart(2, '0') + (fnSafe(g.label, 30) ? '_' + fnSafe(g.label, 30) : '') + '_' + fnStamp() + '.jpg', img); } catch (e) { if (e.message === 'NODRIVE') return NODRIVE; throw e; }
     const url = thumbUrl(fid, 320);
     await fsUpdate(env, room, null, path, () => ({sets: [[['photo'], url], [['fid'], fid], [['deleted'], DEL]], result: 1}));
     if (prev && prev.fid && prev.fid !== fid) await photoRm(env, room, prev.fid);
@@ -1156,7 +1166,8 @@ function chgBadText(c, st) {   // '' bila masuk akal (sama dengan chgValidate di
 }
 
 // ================= FITUR TAMBAHAN: struk bukti, statistik, ulang tahun, saldo, undo =================
-const proofOk = u => typeof u === 'string' && /^https:\/\/(drive|docs)\.google\.com\//.test(u) && u.length < 300;
+const proofOk = u => typeof u === 'string' && /^https:\/\/(drive|docs)\.google\.com\//.test(u) && u.length < 300 && /^[A-Za-z0-9:\/._?=&#%~+-]+$/.test(u);
+const proofsOf = d => { const a = Array.isArray(d && d.proofs) ? d.proofs : (d && d.proof ? [d.proof] : []); return a.filter(proofOk).slice(0, 5); };   // daftar bukti (foto/video) yang sah, maks. 5
 async function driveUploadFile(tok, folderId, name, bytes, mime) {   // file biasa (gambar), tanpa konversi
   const B = 'kk' + Date.now();
   const body = new Blob(['--' + B + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({name, parents: [folderId]}) + '\r\n--' + B + '\r\nContent-Type: ' + mime + '\r\n\r\n', bytes, '\r\n--' + B + '--']);
@@ -1170,13 +1181,54 @@ async function proofUpload(env, pr) {   // foto struk dari aplikasi/website -> D
   const mime = /^image\/(jpeg|png|webp)$/.test(String(pr.mime || '')) ? pr.mime : 'image/jpeg', ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
   const b64 = String(pr.data || ''); if (!b64 || b64.length > 900000 || !/^[A-Za-z0-9+/=]+$/.test(b64)) return {ok: false, error: 'Foto kosong atau terlalu besar (maks. ±600 KB setelah dikompres).'};
   const bin = atob(b64), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  const tok = await gToken(env, v.roomId); if (!tok) return {ok: false, error: 'Drive kelas belum dihubungkan (aplikasi > Sinkron Akun Google Drive > Sambungkan ke Server).'};
-  const {state: st} = await load(env, v.roomId), title = st.appTitle || 'Kas Kelas', safe = x => x.replace(/[\\/:*?"<>|]/g, ' ').trim();
-  const parent = await driveFolder(tok, 'Backup Kas Kelas (' + safe(title) + ')'), sub = await driveFolder(tok, 'Struk Bukti', parent);
-  const iso = new Date(Date.now() + 8 * 3600e3).toISOString(), name = iso.slice(0, 10) + ' ' + iso.slice(11, 19).replace(/:/g, '.') + '.' + ext;
-  const f = await driveUploadFile(tok, sub, name, bytes, mime);
-  try { await fetch('https://www.googleapis.com/drive/v3/files/' + f.id + '/permissions', {method: 'POST', headers: {Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json'}, body: JSON.stringify({role: 'reader', type: 'anyone'})}); } catch (e) {}
-  return {ok: true, url: f.webViewLink || ('https://drive.google.com/file/d/' + f.id + '/view'), name};
+  const d = await photoDir(env, v.roomId, 'Struk Bukti'); if (!d) return {ok: false, error: 'Drive kelas belum dihubungkan (aplikasi > Sinkron Akun Google Drive > Sambungkan ke Server).'};
+  const pn = await proofName(env, v.roomId, pr, '.' + ext), name = pn.name;
+  let f; try { f = await driveUploadFile(d.tok, d.id, name, bytes, mime); } catch (e) { try { await env.KV.delete(d.k); } catch (x) {} throw e; }   // folder mungkin dihapus -> dicari/dibuat ulang percobaan berikutnya
+  try { await fetch('https://www.googleapis.com/drive/v3/files/' + f.id + '/permissions', {method: 'POST', headers: {Authorization: 'Bearer ' + d.tok, 'Content-Type': 'application/json'}, body: JSON.stringify({role: 'reader', type: 'anyone'})}); } catch (e) {}
+  return {ok: true, url: f.webViewLink || ('https://drive.google.com/file/d/' + f.id + '/view'), name, pid: pn.pid};
+}
+// Video bukti: dikirim per potongan 512 KB lewat sesi unggah Drive (resumable). Firestore hanya dibaca 1x (cek token) saat mulai; tiap potongan hanya memakai KV.
+const PV_CH = 524288, PV_MAX = 25 * 1048576, PV_MIME = /^video\/(mp4|quicktime|webm|3gpp|x-matroska)$/;
+async function pvHandle(env, pv) {
+  const act = String(pv.act || '');
+  if (act === 'start') {
+    if (overLimit('pvs', 60)) return {ok: false, error: 'Terlalu banyak unggahan, coba lagi nanti.'};
+    const v = await verifyAdmin(env, pv.t); if (!v) return {ok: false, error: 'Token Admin tidak valid'};
+    const mime = String(pv.mime || ''), size = Number(pv.size);
+    if (!PV_MIME.test(mime)) return {ok: false, error: 'Format video tidak didukung (pakai MP4, MOV, WebM, 3GP, atau MKV).'};
+    if (!Number.isInteger(size) || size < 1 || size > PV_MAX) return {ok: false, error: 'Video terlalu besar (maks. 25 MB).'};
+    const d = await photoDir(env, v.roomId, 'Struk Bukti'); if (!d) return {ok: false, error: 'Drive kelas belum dihubungkan (aplikasi > Sinkron Akun Google Drive > Sambungkan ke Server).'};
+    const ext = mime === 'video/quicktime' ? 'mov' : mime === 'video/webm' ? 'webm' : mime === 'video/3gpp' ? '3gp' : mime === 'video/x-matroska' ? 'mkv' : 'mp4';
+    const pn = await proofName(env, v.roomId, pv, '.' + ext), name = pn.name;
+    const r = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', {method: 'POST', headers: {Authorization: 'Bearer ' + d.tok, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mime, 'X-Upload-Content-Length': String(size)}, body: JSON.stringify({name, parents: [d.id]})});
+    const loc = r.headers.get('Location');
+    if (!r.ok || !loc) { if (r.status === 404) { try { await env.KV.delete(d.k); } catch (x) {} } return {ok: false, error: 'Drive menolak memulai unggahan video (' + r.status + ').'}; }
+    const id = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
+    await env.KV.put('pv:' + id, JSON.stringify({room: v.roomId, url: loc, size, mime, pid: pn.pid}), {expirationTtl: 3600});
+    return {ok: true, id, chunk: PV_CH, pid: pn.pid};
+  }
+  if (act === 'chunk') {
+    if (overLimit('pvc', 700)) return {ok: false, error: 'Terlalu banyak permintaan, coba lagi nanti.'};
+    const id = String(pv.id || ''); if (!/^[0-9a-f]{24}$/.test(id)) return {ok: false, error: 'Sesi unggah tidak valid.'};
+    const ss = await kget(env, 'pv:' + id); if (!ss) return {ok: false, error: 'Sesi unggah video sudah berakhir. Ulangi dari awal.'};
+    const b64 = String(pv.data || ''), off = Number(pv.off);
+    if (!b64 || b64.length > 720000 || !/^[A-Za-z0-9+/=]+$/.test(b64)) return {ok: false, error: 'Potongan video tidak valid.'};
+    if (!Number.isInteger(off) || off < 0 || off >= ss.size) return {ok: false, error: 'Posisi potongan tidak valid.'};
+    const bin = atob(b64), n = bin.length, bytes = new Uint8Array(n); for (let i = 0; i < n; i++) bytes[i] = bin.charCodeAt(i);
+    if (n < 1 || off + n > ss.size) return {ok: false, error: 'Ukuran potongan tidak cocok.'};
+    const tok = await gToken(env, ss.room); if (!tok) return {ok: false, error: 'Drive kelas belum dihubungkan.'};
+    const r = await fetch(ss.url, {method: 'PUT', headers: {Authorization: 'Bearer ' + tok, 'Content-Range': 'bytes ' + off + '-' + (off + n - 1) + '/' + ss.size}, body: bytes});
+    if (r.status === 308) { const m = /bytes=0-(\d+)/.exec(r.headers.get('Range') || ''); return {ok: true, done: false, next: m ? Number(m[1]) + 1 : 0}; }
+    if (r.status === 200 || r.status === 201) {
+      const j = await r.json().catch(() => ({})); if (!j.id) return {ok: false, error: 'Drive tidak mengembalikan berkas.'};
+      try { await env.KV.delete('pv:' + id); } catch (x) {}
+      const pr = await fetch('https://www.googleapis.com/drive/v3/files/' + j.id + '/permissions', {method: 'POST', headers: {Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json'}, body: JSON.stringify({role: 'reader', type: 'anyone'})});
+      if (!pr.ok) { try { await driveDelete(tok, j.id); } catch (x) {} return {ok: false, error: 'Drive menolak membagikan video.'}; }
+      return {ok: true, done: true, url: 'https://drive.google.com/file/d/' + j.id + '/view#video', pid: ss.pid || ''};
+    }
+    return {ok: false, retry: r.status >= 500 || r.status === 429, error: 'Drive membalas ' + r.status + ' saat mengunggah video.'};
+  }
+  return {ok: false, error: 'Aksi tidak dikenal.'};
 }
 function dayFlow(st, ds) {   // pemasukan & pengeluaran satu tanggal (centang berdasarkan tanggal dicentang)
   let inc = 0, exp = 0;
@@ -1208,7 +1260,7 @@ async function applyChange(env, roomId, token, c, td) {
     const mk = d.date.slice(0, 7), path = k === 'income' ? 'manualIncome' : 'expenses';
     await fsUpdate(env, roomId, token, 'kas/' + roomId, cur => {
       const list = ((((cur.state || {})[path]) || {})[mk] || []).slice();
-      const ent = k === 'income' ? {date: d.date, name: d.name, amount: d.amount, lid: c.id} : {date: d.date, desc: d.desc, amount: d.amount, lid: c.id}; if (k === 'expense' && typeof d.cat === 'string' && d.cat.trim()) ent.cat = d.cat.trim().slice(0, 20); if (proofOk(d.proof)) ent.proof = d.proof; if (c.by) ent.by = String(c.by).slice(0, 60);
+      const ent = k === 'income' ? {date: d.date, name: d.name, amount: d.amount, lid: c.id} : {date: d.date, desc: d.desc, amount: d.amount, lid: c.id}; if (k === 'expense' && typeof d.cat === 'string' && d.cat.trim()) ent.cat = d.cat.trim().slice(0, 20); { const pl = proofsOf(d); if (pl.length) { ent.proof = pl[0]; ent.proofs = pl; if (/^\d{4,6}$/.test(String(d.pid || ''))) ent.pid = String(d.pid); } } if (c.by) ent.by = String(c.by).slice(0, 60);
       list.push(ent);
       return {sets: [[['state', path, mk], list], [['state', 'updatedAt'], Date.now()]], result: null};
     });
@@ -2557,6 +2609,10 @@ export default {
     }
     if (b && relayOk(env, b.k) && b.proof && typeof b.proof === 'object') {   // foto struk -> Drive kelas (WAJIB token Admin kelas itu)
       let out; try { out = await proofUpload(env, b.proof); } catch (e) { out = {ok: false, error: e.message}; }
+      return new Response(JSON.stringify(out), {headers: {...CORS, 'Content-Type': 'application/json'}});
+    }
+    if (b && relayOk(env, b.k) && b.pv && typeof b.pv === 'object') {   // video bukti -> Drive kelas, per potongan (WAJIB token Admin kelas itu)
+      let out; try { out = await pvHandle(env, b.pv); } catch (e) { out = {ok: false, error: e.message}; }
       return new Response(JSON.stringify(out), {headers: {...CORS, 'Content-Type': 'application/json'}});
     }
     if (b && relayOk(env, b.k) && b.ab && typeof b.ab === 'object') {   // aplikasi mendaftarkan/mematikan jadwal backup otomatis (WAJIB token Admin kelas itu)
