@@ -2182,7 +2182,11 @@ async function hcTelegram(env) {
 }
 async function hcKv(env) {
   const imp = 'Semua data bot (ruang kelas, token, antrean backup, jadwal) tidak bisa disimpan atau dibaca.';
-  try { await env.KV.put('hc:probe', String(Date.now()), {expirationTtl: 120}); const v = await env.KV.get('hc:probe'); if (!v) throw new Error('hasil baca kosong'); return {ok: true}; }
+  try {
+    // hemat kuota tulis KV: uji tulis hanya tiap 30 menit (atau saat diminta manual); di antaranya cukup uji baca
+    if (!HC_MEM.__probeAll && HC_MEM.probeAt && Date.now() - HC_MEM.probeAt < 30 * 60e3) { await env.KV.get('cron:last'); return {ok: true}; }
+    await env.KV.put('hc:probe', String(Date.now()), {expirationTtl: 120}); const v = await env.KV.get('hc:probe'); if (!v) throw new Error('hasil baca kosong'); HC_MEM.probeAt = Date.now(); return {ok: true};
+  }
   catch (e) {
     const m = String((e && e.message) || e), lim = /limit|exceeded|429|quota/i.test(m);
     return hcBad('Cloudflare KV: ' + m.slice(0, 120), imp, lim ? ['Batas harian KV paket gratis tercapai (1.000 tulis per hari), reset 00.00 UTC (08.00 WITA).', 'Ada proses yang terlalu sering menulis ke KV (antrean, cache, atau loop).'] : ['Gangguan sementara Cloudflare KV, atau binding KV terlepas dari worker.'], lim ? ['Cloudflare > Workers & Pages > KV > Metrics: lihat jumlah tulis', 'Pertimbangkan paket Workers berbayar bila sering habis'] : ['Cloudflare > Worker > Settings > Bindings: pastikan KV terpasang', 'cloudflarestatus.com']);
@@ -2252,7 +2256,8 @@ function hcMsg(name, r, cur, again) {
   return (again ? 'MASIH BERMASALAH: ' : 'PERINGATAN SERVER: ') + name + '\nSejak: ' + wita(cur.since) + ' (terdeteksi ' + cur.fails + 'x)\nGejala: ' + r.sym + '\nDampak: ' + r.impact + '\n\nDugaan penyebab:\n' + r.hyp.map((h, i) => (i + 1) + '. ' + h).join('\n') + '\n\nYang perlu dicek:\n' + r.check.map(c => '- ' + c).join('\n') + '\n\nKirim /server untuk cek ulang sekarang.';
 }
 async function healthRun(env, via) {
-  const res = await hcProbeAll(env), now = Date.now(); let prev = null; try { prev = await kget(env, 'hc:last'); } catch (e) {}
+  HC_MEM.__probeAll = via === 'manual'; let res; try { res = await hcProbeAll(env); } finally { HC_MEM.__probeAll = false; }
+  const now = Date.now(); let prev = HC_MEM.lastAt || null; if (!prev) { try { prev = await kget(env, 'hc:last'); } catch (e) {} }
   const sparse = !prev || now - prev > 30 * 60e3;   // jarak cek jarang (mis. cron harian): satu kali gagal sudah dianggap nyata
   for (const [name, r] of Object.entries(res)) {
     if (!r) continue; if (name === 'Firestore') { try { await quotaSync(env, r); } catch (e) {} if (!r.ok && r.quota) continue; }   // kuota habis: pesan khusus di atas, bukan peringatan umum
@@ -2264,9 +2269,11 @@ async function healthRun(env, via) {
     const cur = st || {since: now, fails: 0}; cur.fails++; cur.sym = r.sym;
     const confirmed = cur.fails >= 2 || sparse, due = !cur.alertedAt || (cur.symAlerted !== r.sym && now - cur.alertedAt > 30 * 60e3) || now - cur.alertedAt > 6 * 3600e3;
     if (confirmed && due) { try { await devNotify(env, hcMsg(name, r, cur, !!cur.alertedAt)); cur.alertedAt = now; cur.symAlerted = r.sym; } catch (e) {} }
-    HC_MEM[key] = cur; try { await kput(env, key, cur, 7 * 86400); } catch (e) {}
+    const notified = cur.alertedAt === now; HC_MEM[key] = cur;
+    if (!st || cur.fails <= 3 || notified || now - (cur.savedAt || 0) > 60 * 60e3) { cur.savedAt = now; try { await kput(env, key, cur, 7 * 86400); } catch (e) {} }   // gangguan berkepanjangan: simpan ke KV paling sering 1 jam sekali (hemat tulis)
   }
-  try { await kput(env, 'hc:last', now); } catch (e) {}
+  HC_MEM.lastAt = now;   // waktu cek terakhir disimpan di memori; ke KV cukup tiap 15 menit (ambang 'sparse' 30 menit tetap aman)
+  if (via === 'manual' || !HC_MEM.lastKvAt || now - HC_MEM.lastKvAt > 15 * 60e3) { try { await kput(env, 'hc:last', now); HC_MEM.lastKvAt = now; } catch (e) {} }
   __lastHealth = now; return res;
 }
 function hcReport(res) {
