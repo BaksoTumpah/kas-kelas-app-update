@@ -3,6 +3,9 @@
 Satu bagian per versi, judul `## X.Y.Z`. Isi bagian ini otomatis dipakai sebagai catatan GitHub Release
 dan dikirim ke situs ApkSwift saat APK dibangun. Tulis singkat saja.
 
+## 6.3
+Fitur baru: animasi lebih halus dan ringan (tab Checklist/Total meluncur, toast halus), kerangka pemuatan, ilustrasi keadaan kosong. Perbaikan: header tanggal tabel centang kini solid, tidak transparan saat tabel digulir.
+
 ## 6.2
 Fitur baru: kotak cari di riwayat pemasukan dan pengeluaran (nama, keterangan, tanggal, nominal), grafik kas 6 bulan dan tunggakan terbesar di Rekap Total.
 
