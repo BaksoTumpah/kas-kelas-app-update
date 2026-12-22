@@ -1363,13 +1363,12 @@ button,.iconbtn,.btn,.mitem,.datarow,.swatch,.stat,.circle,.seg div,.gate-link,s
   <div id="glBox" style="margin:8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:10px;">
     <b style="font-size:13px;">Server: backup otomatis &amp; Telegram</b>
     <p class="small" id="glStatus" style="margin:4px 0;">Memeriksa…</p>
-    <div class="mrow" style="margin:4px 0 0;"><button class="btn" onclick="driveSwitchAccount()">Sambungkan ke Server</button><button class="btn" id="glOff" style="display:none;" onclick="glOff()">Putuskan</button></div>
+    <div class="mrow" style="margin:4px 0 0;"><button class="btn" id="glOff" style="display:none;" onclick="glOff()">Putuskan</button></div>
   </div>
   <div class="mrow">
-    <button class="btn primary" onclick="driveSignIn()">Masuk Akun Google</button>
-    <button class="btn" onclick="driveSwitchAccount()">Ganti Akun</button>
+    <button class="btn primary" onclick="driveSwitchAccount()">Masuk Akun Google</button>
+    <button class="btn" style="color:var(--red);border-color:var(--red);" onclick="driveSignOut()">Keluar Akun Google</button>
   </div>
-  <div class="mrow"><button class="btn" style="color:var(--red);border-color:var(--red);" onclick="driveSignOut()">Keluar Akun Google</button></div>
   <div class="mrow">
     <button class="btn primary" onclick="driveBackupNow()">Backup Sekarang ke Drive</button>
   </div>
@@ -3633,7 +3632,8 @@ async function driveSignIn(){
     googleUser = { email: res.email, accessToken: res.authentication && res.authentication.accessToken };
     localStorage.setItem('kaskelas_drive_account', res.email||'');
     refreshDriveAccountUI();
-    if(res.serverAuthCode) glLink(res.serverAuthCode, res.email);   // sambungkan akun ini ke server (backup otomatis & Telegram)
+    if(res.serverAuthCode) glLink(res.serverAuthCode, res.email);   // satu login: Drive di HP + sambung ke server (backup otomatis & Telegram)
+    else if(glEditor()) showMsg('Login Google berhasil, tetapi kode untuk server tidak diterima. Tekan "Masuk Akun Google" sekali lagi.',8000);
   }catch(e){
     console.error('GoogleAuth error:', e);
     let text = explainGoogleError(e);
@@ -3684,7 +3684,7 @@ async function driveSignOut(){
 async function driveSwitchAccount(){
   let plugin=getGoogleAuthPlugin();
   if(plugin){ try{ await plugin.signOut(); }catch(e){} }
-  googleUser=null;
+  googleUser=null; try{ localStorage.removeItem('kaskelas_drive_account'); }catch(e){}
   await driveSignIn();
 }
 /* ---- Sambungkan akun Google aplikasi ke server: backup otomatis & Telegram masuk ke Drive akun YANG SAMA ---- */
@@ -3696,7 +3696,7 @@ async function glStatus(){
   el.textContent='Memeriksa…'; off.style.display='none';
   try{ var r=await glRelay({t:state.token,status:true});
     if(!r.ok){ el.textContent='Tidak bisa memeriksa: '+(r.error||'?'); return; }
-    el.textContent=r.linked?('Tersambung ke '+(r.email||'akun Google')+'. Backup otomatis dan backup Telegram masuk ke Drive akun ini.'):('Belum tersambung.'+(r.fallback?' Saat ini memakai akun pemilik bot.':' Tekan "Sambungkan ke Server" lalu pilih akun Google.'));
+    el.textContent=r.linked?('Tersambung ke '+(r.email||'akun Google')+'. Backup otomatis dan backup Telegram masuk ke Drive akun ini.'):('Belum tersambung.'+(r.fallback?' Saat ini memakai akun pemilik bot.':' Tekan "Masuk Akun Google" lalu pilih akun Google.'));
     off.style.display=r.linked?'inline-block':'none';
   }catch(e){ el.textContent='Server tidak terjangkau.'; }
 }
@@ -3875,7 +3875,7 @@ async function ensureAnonAuth(){
    Catatan: tanpa server sendiri, semua ini dicatat oleh klien ke Firestore
    dan ditegakkan oleh aturan Firestore (firestore.rules).
 =================================================================== */
-const KT_HOST='app', KT_VERSION='6.3';
+const KT_HOST='app', KT_VERSION='6.4';
 let ktSid=null, ktHb=null, ktSessUnsub=null, ktCfgUnsub=null, ktCfg={}, ktSeen={}, ktUpdDismissed=false;
 const ktRand=n=>{ const a=new Uint8Array(n); (window.crypto||{getRandomValues:x=>{for(let i=0;i<x.length;i++)x[i]=Math.floor(Math.random()*256);}}).getRandomValues(a); return Array.from(a).map(x=>x.toString(16).padStart(2,'0')).join(''); };
 function ktDeviceId(){

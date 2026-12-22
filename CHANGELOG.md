@@ -3,6 +3,9 @@
 Satu bagian per versi, judul `## X.Y.Z`. Isi bagian ini otomatis dipakai sebagai catatan GitHub Release
 dan dikirim ke situs ApkSwift saat APK dibangun. Tulis singkat saja.
 
+## 6.4
+Perbaikan: login Google untuk Drive dan server (backup otomatis, Telegram) kini cukup satu tombol dan satu kali login; tombol masuk dan keluar berdampingan.
+
 ## 6.3
 Fitur baru: animasi lebih halus dan ringan (tab Checklist/Total meluncur, toast halus), kerangka pemuatan, ilustrasi keadaan kosong. Perbaikan: header tanggal tabel centang kini solid, tidak transparan saat tabel digulir.
 

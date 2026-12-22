@@ -441,7 +441,7 @@ async function guHandle(env, g, ip) {
       const col = String(g.col || ''); if (!['gallery', 'photos', 'albums'].includes(col)) return {ok: false, code: 'bad', error: 'Koleksi tidak dikenal.'};
       const nx = String(g.next || '').replace(/[^A-Za-z0-9_\-+\/=]/g, '');
       const r = await fetch(FS + base + col + '?pageSize=4' + (nx ? '&pageToken=' + encodeURIComponent(nx) : ''), {headers: {Authorization: 'Bearer ' + A}});
-      if (!r.ok) return {ok: false, code: 'fs', error: 'Server bermasalah (' + r.status + ').'};
+      if (!r.ok) return {ok: false, code: 'fs', error: r.status === 403 ? 'ditolak aturan Firestore (aturan terbaru belum terpasang)' : 'Server bermasalah (' + r.status + ')'};
       const j = await r.json(); let moved = 0, left = 0;
       for (const d of (j.documents || [])) {
         const o = {}; for (const k in (d.fields || {})) o[k] = dec(d.fields[k]); const id = d.name.split('/').pop(), fld = col === 'albums' ? 'cover' : 'photo';
