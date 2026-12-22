@@ -3,6 +3,9 @@
 Satu bagian per versi, judul `## X.Y.Z`. Isi bagian ini otomatis dipakai sebagai catatan GitHub Release
 dan dikirim ke situs ApkSwift saat APK dibangun. Tulis singkat saja.
 
+## 6.2
+Fitur baru: kotak cari di riwayat pemasukan dan pengeluaran (nama, keterangan, tanggal, nominal), grafik kas 6 bulan dan tunggakan terbesar di Rekap Total.
+
 ## 6.1
 Perbaikan: hapus bulan sekarang juga menghapus opsi bulannya dari pilihan (termasuk bulan berjalan), bulan kosong langsung hilang tanpa konfirmasi.
 

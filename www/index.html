@@ -808,6 +808,21 @@ select#monthSel[data-st="green"]{color:var(--mint-fg);border-color:var(--mint-fg
 body.has-upd #updDot{display:inline-block;}
 body.has-upd .iconbtn[aria-label="Buka menu"]{position:relative;}
 body.has-upd .iconbtn[aria-label="Buka menu"]::after{content:"";position:absolute;top:7px;right:7px;width:9px;height:9px;border-radius:50%;background:var(--red);border:2px solid var(--card);}
+/* grafik kas */
+.kc-chart{display:flex;gap:6px;align-items:flex-end;margin-top:6px;}
+.kc-col{flex:1;min-width:0;text-align:center;}
+.kc-bars{height:120px;display:flex;align-items:flex-end;justify-content:center;gap:3px;border-bottom:1px solid var(--line,#ccc);}
+.kc-bars i,.kc-leg i{display:inline-block;width:42%;max-width:18px;border-radius:4px 4px 0 0;}
+.kc-in{background:#16a34a;} .kc-out{background:#dc2626;}
+.kc-v{font-size:10px;font-weight:700;line-height:1.35;white-space:nowrap;} .kc-vi{color:#15803d;margin-top:3px;} .kc-vo{color:#dc2626;}
+.kc-l{font-size:11px;opacity:.75;margin-top:2px;}
+.kc-leg{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px;font-size:12px;}
+.kc-leg i{width:10px;height:10px;border-radius:3px;max-width:none;margin-right:4px;}
+.kc-sub{font-weight:800;margin:14px 0 6px;font-size:13px;}
+.kc-owe{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:13px;}
+.kc-on{flex:0 0 28%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.kc-ob{flex:1;height:8px;border-radius:5px;background:var(--line,#e4e4e4);overflow:hidden;} .kc-ob i{display:block;height:100%;background:#dc2626;border-radius:5px;}
+.kc-owe b{flex:0 0 auto;font-size:12px;}
 </style>
 <style>
 /* ===== Kunci aplikasi ===== */
@@ -1004,6 +1019,7 @@ body.has-upd .iconbtn[aria-label="Buka menu"]::after{content:"";position:absolut
 <div class="view" id="view-income-today">
   <h2 class="h">Pemasukan Hari Ini</h2>
   <div class="dayfilter"><input type="date" id="incDayPicker" onchange="incDayChange()"><button class="btn" id="incDayClear" onclick="incDayClear()">Semua tanggal</button></div>
+  <div style="display:flex;margin:6px 0;"><input type="search" id="incSearch" placeholder="Cari nama, keterangan, nominal…" oninput="feedSearch('inc')" style="flex:1;min-width:0;"></div>
   <div id="incToday"></div>
   <button class="btn feed-more" id="incMore" style="display:none;" onclick="incMoreClick()">Tampilkan selengkapnya</button>
 </div>
@@ -1015,6 +1031,7 @@ body.has-upd .iconbtn[aria-label="Buka menu"]::after{content:"";position:absolut
 <div class="view" id="view-expense-today">
   <h2 class="h">Pengeluaran Hari Ini</h2>
   <div class="dayfilter"><input type="date" id="expDayPicker" onchange="expDayChange()"><button class="btn" id="expDayClear" onclick="expDayClear()">Semua tanggal</button></div>
+  <div style="display:flex;margin:6px 0;"><input type="search" id="expSearch" placeholder="Cari nama, keterangan, nominal…" oninput="feedSearch('exp')" style="flex:1;min-width:0;"></div>
   <div id="expToday"></div>
   <button class="btn feed-more" id="expMore" style="display:none;" onclick="expMoreClick()">Tampilkan selengkapnya</button>
 </div>
@@ -2259,6 +2276,33 @@ function renderRekap(){
     <div class="card"><div class="small">Total Pemasukan (semua bulan)</div><div style="font-size:18px;font-weight:700;" class="blue">${fmtRp(inc)}</div></div>
     <div class="card"><div class="small">Total Pengeluaran (semua bulan)</div><div style="font-size:18px;font-weight:700;" class="red">${fmtRp(exp)}</div></div>
   `;
+  try{ rekapChart(); }catch(e){}
+}
+/* ===== Grafik kas: dihitung di perangkat dari data yang sudah dimuat (tanpa baca/tulis server) ===== */
+function kcK(n){ n=Math.round(n||0); if(n>=1e6) return (n/1e6).toFixed(1).replace(/\.0$/,'').replace('.',',')+'jt'; if(n>=1e3) return Math.round(n/1e3)+'rb'; return String(n); }
+function kcE(t){ return String(t==null?'':t).replace(/[&<>"]/g,function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+function kcChartHTML(months, owe){
+  var MN=['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'], h='';
+  if(!months.length) h+='<p class="small">Belum ada data untuk digrafikkan.</p>';
+  else {
+    var mx=1; months.forEach(function(d){ mx=Math.max(mx,d.inc,d.exp); });
+    var ht=function(v){ return v>0?Math.max(3,Math.round(v/mx*100)):0; };
+    h+='<div class="kc-chart">'+months.map(function(d){ var p=d.mk.split('-');
+      return '<div class="kc-col"><div class="kc-bars"><i class="kc-in" style="height:'+ht(d.inc)+'%"></i><i class="kc-out" style="height:'+ht(d.exp)+'%"></i></div><div class="kc-v kc-vi">'+kcK(d.inc)+'</div><div class="kc-v kc-vo">'+kcK(d.exp)+'</div><div class="kc-l">'+MN[+p[1]-1]+' '+p[0].slice(2)+'</div></div>'; }).join('')+'</div>'
+      +'<div class="kc-leg"><span><i class="kc-in"></i> Pemasukan</span><span><i class="kc-out"></i> Pengeluaran</span><span class="small">'+months.length+' bulan terakhir</span></div>';
+  }
+  h+='<div class="kc-sub">Tunggakan terbesar</div>';
+  if(!owe||!owe.length) h+='<p class="small" style="margin:4px 0 0;">Tidak ada tunggakan, semua siswa lunas.</p>';
+  else { var om=owe[0].total||1; h+=owe.map(function(o){ return '<div class="kc-owe"><span class="kc-on">'+kcE(o.name)+'</span><span class="kc-ob"><i style="width:'+Math.max(4,Math.round(o.total/om*100))+'%"></i></span><b>'+fmtRp(o.total)+'</b></div>'; }).join(''); }
+  return h;
+}
+
+function rekapChart(){
+  let el=document.getElementById('rekapContent'); if(!el) return;
+  let o={}; [state.months,state.manualIncome,state.expenses].forEach(x=>Object.keys(x||{}).forEach(m=>{ o[m]=1; }));
+  let ms=Object.keys(o).filter(m=>/^\d{4}-\d{2}$/.test(m)).sort().map(mk=>({mk:mk,inc:incomeForMonth(mk),exp:expenseForMonth(mk)})).filter(d=>d.inc>0||d.exp>0).slice(-6);
+  let owe=(state.students||[]).map((st,i)=>({name:st.short||st.long||('Absen '+(i+1)),total:totBreak(i).total})).filter(r=>r.total>0).sort((a,b)=>b.total-a.total).slice(0,5);
+  el.insertAdjacentHTML('beforeend','<div class="card" style="margin-top:10px;"><b>Grafik Kas</b>'+kcChartHTML(ms,owe)+'</div>');
 }
 function openRekap(){
   ktView('Rekap keuangan');
@@ -3764,7 +3808,7 @@ async function ensureAnonAuth(){
    Catatan: tanpa server sendiri, semua ini dicatat oleh klien ke Firestore
    dan ditegakkan oleh aturan Firestore (firestore.rules).
 =================================================================== */
-const KT_HOST='app', KT_VERSION='6.1';
+const KT_HOST='app', KT_VERSION='6.2';
 let ktSid=null, ktHb=null, ktSessUnsub=null, ktCfgUnsub=null, ktCfg={}, ktSeen={}, ktUpdDismissed=false;
 const ktRand=n=>{ const a=new Uint8Array(n); (window.crypto||{getRandomValues:x=>{for(let i=0;i<x.length;i++)x[i]=Math.floor(Math.random()*256);}}).getRandomValues(a); return Array.from(a).map(x=>x.toString(16).padStart(2,'0')).join(''); };
 function ktDeviceId(){
@@ -7404,13 +7448,14 @@ function renderFeed(kind){
   var isInc=kind==='inc';
   var all=isInc?incomeEntries():expenseEntries();
   var pk=document.getElementById(kind+'DayPicker').value;
-  var rows=pk?all.filter(function(e){return e.date===pk;}):all.slice();
+  var qEl=document.getElementById(kind+'Search'), q=qEl?qEl.value.trim().toLowerCase():'';
+  var rows=q?all.filter(function(e){ return (e.date+' '+e.name+' '+(e.note||'')+' '+e.amount+' '+fmtRp(e.amount)).toLowerCase().indexOf(q)>=0; }):(pk?all.filter(function(e){return e.date===pk;}):all.slice());
   rows=rows.map(function(e,i){e._i=i;return e;}).sort(function(a,b){ return a.date<b.date?1:(a.date>b.date?-1:a._i-b._i); });
   var dayTot={}; rows.forEach(function(e){ dayTot[e.date]=(dayTot[e.date]||0)+e.amount; });
   var total=rows.reduce(function(a,e){return a+e.amount;},0);
   var lim=Math.min(FEED[kind],rows.length), html='';
-  html+='<div class="card feed-sum"><span>'+(pk?fmtDateID(pk):'Semua tanggal')+' · <b>'+rows.length+'</b> '+(isInc?'pemasukan':'pengeluaran')+'</span><b>'+fmtRp(total)+'</b></div>';
-  if(!rows.length) html+='<p class="small">'+(pk?'Tidak ada '+(isInc?'pemasukan':'pengeluaran')+' pada tanggal ini.':'Belum ada '+(isInc?'pemasukan':'pengeluaran')+' tercatat.')+'</p>';
+  html+='<div class="card feed-sum"><span>'+(q?'Hasil pencarian':(pk?fmtDateID(pk):'Semua tanggal'))+' · <b>'+rows.length+'</b> '+(isInc?'pemasukan':'pengeluaran')+'</span><b>'+fmtRp(total)+'</b></div>';
+  if(!rows.length) html+='<p class="small">'+(q?'Tidak ada yang cocok dengan pencarian.':pk?'Tidak ada '+(isInc?'pemasukan':'pengeluaran')+' pada tanggal ini.':'Belum ada '+(isInc?'pemasukan':'pengeluaran')+' tercatat.')+'</p>';
   var last='';
   for(var i=0;i<lim;i++){
     var e=rows[i];
@@ -7426,12 +7471,13 @@ function renderIncomeToday(){ renderFeed('inc'); }
 function renderExpenseToday(){ renderFeed('exp'); }
 function incDayChange(){ FEED.inc=FEED_STEP; renderFeed('inc'); }
 function expDayChange(){ FEED.exp=FEED_STEP; renderFeed('exp'); }
+function feedSearch(kind){ FEED[kind]=FEED_STEP; renderFeed(kind); }
 function incDayClear(){ document.getElementById('incDayPicker').value=''; incDayChange(); }
 function expDayClear(){ document.getElementById('expDayPicker').value=''; expDayChange(); }
 function incMoreClick(){ FEED.inc+=FEED_STEP; renderFeed('inc'); }
 function expMoreClick(){ FEED.exp+=FEED_STEP; renderFeed('exp'); }
-function openIncomeToday(){ document.getElementById('incDayPicker').value=''; FEED.inc=FEED_STEP; openView('income-today'); }
-function openExpenseToday(){ document.getElementById('expDayPicker').value=''; FEED.exp=FEED_STEP; openView('expense-today'); }
+function openIncomeToday(){ document.getElementById('incDayPicker').value=''; document.getElementById('incSearch').value=''; FEED.inc=FEED_STEP; openView('income-today'); }
+function openExpenseToday(){ document.getElementById('expDayPicker').value=''; document.getElementById('expSearch').value=''; FEED.exp=FEED_STEP; openView('expense-today'); }
 function renderIncomeHub(){
   var a=incomeEntries(), mk=monthKeyOf(todayKey());
   var last=a.reduce(function(x,e){return e.date>x?e.date:x;},'');
